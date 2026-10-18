@@ -4,5 +4,6 @@ idf_component_register(
     REQUIRES 
         esp_lcd 
         esp_lcd_st7701
+        esp_mm
         driver
 )

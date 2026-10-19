@@ -13,8 +13,6 @@
 #include "esp_lcd_st7701.h"
 #include "esp_cache.h"
 
-static const char *TAG = "ST7701_MPI";
-
 #define LCD_BACKLIGHT_GPIO  GPIO_NUM_23
 #define LCD_RST_GPIO        GPIO_NUM_5
 #define LCD_H_RES           480
@@ -90,8 +88,15 @@ protected:
     //void memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, uint8_t bgr_val, uint8_t mh);
 
 public:
+    static constexpr const char *TAG = "ST7701_MPI";
+    Rotation rotation = Rotation::DEGREE_0;
+
+    ST7701_MPI( uint8_t bits_per_pixel = 16);
+
     void backlight_init(void);
     void backlight_set(int percent);
     void init();
+    bool set_rotation(Rotation rot);
+
     void test_fill();
 };

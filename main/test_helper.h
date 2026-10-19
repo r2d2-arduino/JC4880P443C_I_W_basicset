@@ -1,0 +1,12 @@
+#pragma once
+
+// Так как AXS15231B_QSPI_FB - это шаблонный класс, нам обязательно нужно 
+// подключить его заголовок здесь, иначе компилятор не сможет распарсить сигнатуру.
+#include "../libs/ST7701_MPI_FB.h"
+//#include "../libs/SDCARD.h"
+//#include "../libs/AudioPlayer.h"
+
+namespace test {
+    void text(ST7701_MPI_FB<16>& tft);
+    void draw(ST7701_MPI_FB<16>& tft);
+}

@@ -1,6 +1,12 @@
 #include "ST7701_MPI.h"
 
 
+ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
+    ESP_LOGI(TAG, "=== Запуск теста AXS15231B ===");
+
+    uint8_t bytes_pp = (bits_per_pixel >= 18) ? 3 : 2;
+}
+
 void ST7701_MPI::backlight_init(void) {
     ledc_timer_config_t timer = {
         .speed_mode      = LEDC_LOW_SPEED_MODE,
@@ -108,6 +114,13 @@ void ST7701_MPI::init(){
 
     backlight_init();
     backlight_set(100);
+}
+
+bool ST7701_MPI::set_rotation(Rotation rot) {
+    this->rotation = rot;
+    
+
+    return ESP_OK;
 }
 
 void ST7701_MPI::test_fill(){

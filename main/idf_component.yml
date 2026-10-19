@@ -1,3 +1,4 @@
 dependencies:
   idf: ">=5.5.0"
   esp_lcd_st7701: "*"
+  espressif/esp_jpeg: ">=1.0.0"

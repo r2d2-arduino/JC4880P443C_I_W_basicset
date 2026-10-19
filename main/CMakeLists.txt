@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.cpp"
+    SRCS "main.cpp" "../libs/ST7701_MPI.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
         esp_lcd 

@@ -15,10 +15,9 @@ extern "C" void app_main(void) {
     tft.fill_screen( tft.get_color(Colors::MAGENTA) );
 
     test::text(tft);
-    //tft.test_fill();
 
     tft.show();
 
-    ESP_LOGI("MAIN", "=== SHOULD BE GREEN ===");
+    ESP_LOGI("MAIN", "=== END OF DRAWING ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }

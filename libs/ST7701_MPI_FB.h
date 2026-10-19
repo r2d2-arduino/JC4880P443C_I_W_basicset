@@ -17,10 +17,10 @@ public:
         // 1. Аппаратно ставим 0 или 180
         bool res = ST7701_MPI::set_rotation(rot);
         
-        if (res) {
+        /*if (res) {
             // 2. Программно доворачиваем на 90 градусов (Landscape) для положений 1 и 3
             this->set_soft_rotation(rot == Rotation::DEGREE_90 || rot == Rotation::DEGREE_270);
-        }
+        }*/
         return res;
     }
 

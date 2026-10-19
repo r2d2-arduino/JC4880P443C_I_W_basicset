@@ -4,7 +4,8 @@
 ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
     ESP_LOGI(TAG, "=== Запуск теста AXS15231B ===");
 
-    uint8_t bytes_pp = (bits_per_pixel >= 18) ? 3 : 2;
+    this->bits_per_pixel = bits_per_pixel;
+    //uint8_t bytes_pp = (bits_per_pixel >= 18) ? 3 : 2;
 }
 
 void ST7701_MPI::backlight_init(void) {
@@ -58,7 +59,7 @@ void ST7701_MPI::init(){
     ESP_ERROR_CHECK(esp_lcd_new_dsi_bus(&bus_config, &mipi_dsi_bus));
 
     ESP_LOGI(TAG, "STEP 2: DBI IO");
-    esp_lcd_panel_io_handle_t io_handle = NULL;
+    
     esp_lcd_dbi_io_config_t dbi_config = {
         .virtual_channel = 0,
         .lcd_cmd_bits    = 8,
@@ -101,7 +102,7 @@ void ST7701_MPI::init(){
     esp_lcd_panel_dev_config_t panel_config = {
         .reset_gpio_num = LCD_RST_GPIO,      // GPIO5, как BSP_LCD_RST в демо
         .rgb_ele_order  = LCD_RGB_ELEMENT_ORDER_RGB,
-        .bits_per_pixel = 16,
+        .bits_per_pixel = bits_per_pixel,
         .vendor_config  = &vendor_config,    // data_endian НЕ трогаем, как в демо
     };
     
@@ -119,6 +120,8 @@ void ST7701_MPI::init(){
 bool ST7701_MPI::set_rotation(Rotation rot) {    
     this->rotation = rot;
 
+    uint8_t bgr = 0;
+
     if (rotation == Rotation::DEGREE_0)        memory_access_control(0, 1, 0, 0, bgr, 0);
     else if (rotation == Rotation::DEGREE_90)  memory_access_control(0, 0, 1, 0, bgr, 0);
     else if (rotation == Rotation::DEGREE_180) memory_access_control(1, 0, 0, 0, bgr, 0);
@@ -127,8 +130,9 @@ bool ST7701_MPI::set_rotation(Rotation rot) {
     return true;
 }
 
-void ST7701_MPI::memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, uint8_t bgr_val, uint8_t mh) {
-    write_command(0x36);
+void ST7701_MPI::memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, 
+        uint8_t bgr_val, uint8_t mh) {
+
     uint8_t data = 0;
     data |= (mh << 2);
     data |= (bgr_val << 3);
@@ -136,7 +140,7 @@ void ST7701_MPI::memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8
     data |= (mv << 5);
     data |= (mx << 6);
     data |= (my << 7);
-    write_data(data);
+    esp_lcd_panel_io_tx_param(io_handle, 0x36, &data, 1);
 }
 
 void ST7701_MPI::test_fill(){

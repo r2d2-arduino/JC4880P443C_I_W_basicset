@@ -2,10 +2,12 @@
 
 
 ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
-    ESP_LOGI(TAG, "=== Запуск теста AXS15231B ===");
+    ESP_LOGI(TAG, "=== Start ST7701 ===");
 
     this->bits_per_pixel = bits_per_pixel;
     //uint8_t bytes_pp = (bits_per_pixel >= 18) ? 3 : 2;
+
+    this->init();
 }
 
 void ST7701_MPI::backlight_init(void) {
@@ -67,7 +69,7 @@ void ST7701_MPI::init(){
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_dbi(mipi_dsi_bus, &dbi_config, &io_handle));
 
-    ESP_LOGI(TAG, "STEP 3: DPI = макрос 1.1.3 из демо (28 МГц, 42/12/42, 8/2/166)");
+    ESP_LOGI(TAG, "STEP 3: DPI (28 МГц, 42/12/42, 8/2/166)");
     esp_lcd_dpi_panel_config_t dpi_config = {
         .virtual_channel    = 0,
         .dpi_clk_src        = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
@@ -108,39 +110,13 @@ void ST7701_MPI::init(){
     
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7701(io_handle, &panel_config, &panel_handle));
 
-    ESP_LOGI(TAG, "STEP 5: reset -> init (порядок демо), без disp_on_off");
+    ESP_LOGI(TAG, "STEP 5: reset -> init");
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));   // явно, как в демо
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
 
 
     backlight_init();
     backlight_set(100);
-}
-
-bool ST7701_MPI::set_rotation(Rotation rot) {    
-    this->rotation = rot;
-
-    uint8_t bgr = 0;
-
-    if (rotation == Rotation::DEGREE_0)        memory_access_control(0, 1, 0, 0, bgr, 0);
-    else if (rotation == Rotation::DEGREE_90)  memory_access_control(0, 0, 1, 0, bgr, 0);
-    else if (rotation == Rotation::DEGREE_180) memory_access_control(1, 0, 0, 0, bgr, 0);
-    else if (rotation == Rotation::DEGREE_270) memory_access_control(1, 1, 1, 0, bgr, 0);       
-
-    return true;
-}
-
-void ST7701_MPI::memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, 
-        uint8_t bgr_val, uint8_t mh) {
-
-    uint8_t data = 0;
-    data |= (mh << 2);
-    data |= (bgr_val << 3);
-    data |= (ml << 4);
-    data |= (mv << 5);
-    data |= (mx << 6);
-    data |= (my << 7);
-    esp_lcd_panel_io_tx_param(io_handle, 0x36, &data, 1);
 }
 
 void ST7701_MPI::test_fill(){

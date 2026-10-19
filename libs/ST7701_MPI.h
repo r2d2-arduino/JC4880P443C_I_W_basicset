@@ -99,7 +99,6 @@ public:
     void backlight_init(void);
     void backlight_set(int percent);
     void init();
-    bool set_rotation(Rotation rot);
 
     void test_fill();
 };

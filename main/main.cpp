@@ -10,7 +10,7 @@
 
 extern "C" void app_main(void) {
     ST7701_MPI_FB<16> tft(Rotation::DEGREE_90);
-    tft.init();
+    //tft.init();
     tft.backlight_set(20);
 
     tft.fill_screen( tft.get_color(Colors::BLACK) );

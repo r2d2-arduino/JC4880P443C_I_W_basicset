@@ -6,7 +6,7 @@
 #include "freertos/task.h"
 #include "esp_log.h"
 #include "esp_timer.h"
-#include "../fonts/LibreBodoni_Bold_24pt.h"
+#include "../fonts/LibreBodoni_Bold_40pt.h"
 
 // Если esp_lcd_touch используется внутри test_touch, убедитесь, что он подключен:
 #include "../libs/jpeg_helper.h"
@@ -15,7 +15,7 @@ namespace test {
 
     void text(ST7701_MPI_FB<16>& tft) {
         const char* text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
-        tft.draw_text(0, 0, text, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_24pt);
+        tft.draw_text(0, 0, text, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
     }
 
     void draw(ST7701_MPI_FB<16>& tft) {

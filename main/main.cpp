@@ -4,6 +4,7 @@
 #include "driver/ledc.h"
 #include "esp_log.h"
 #include "../libs/ST7701_MPI_FB.h"
+#include "../images/mount480x800_16b.h"
 
 #include "test_helper.h"
 
@@ -12,12 +13,27 @@ extern "C" void app_main(void) {
     tft.init();
     tft.backlight_set(20);
 
-    tft.fill_screen( tft.get_color(Colors::MAGENTA) );
+    tft.fill_screen( tft.get_color(Colors::BLACK) );
+    
+    uint64_t start_time = esp_timer_get_time(); 
 
-    test::text(tft);
+    //test::text(tft);
+    //test::draw(tft);
+    tft.draw_image(0, 0, 480, 800, mount480x800);
+    
+    uint64_t elapsed_us = esp_timer_get_time() - start_time;   
+    float elapsed_ms = elapsed_us / 1000.0f;
 
     tft.show();
+
+    printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }
+
+// *** P4 FB 16 800x480 *** //
+// show  0.7
+// text 13.6
+// draw 15.8
+// imag 25.0

@@ -1,4 +1,4 @@
-// *** GFX_FB V 0.2.4 *** //
+// *** GFX_FB V 0.2.6 *** //
 #pragma once
 #include <stdlib.h>
 #include <cmath>
@@ -42,13 +42,13 @@ public:
             // Базовое формирование 16-битного цвета (RGB565)
             uint16_t color = (((red >> 3) & 0x1F) << 11) | (((green >> 2) & 0x3F) << 5) | ((blue >> 3) & 0x1F);
             
-#ifdef ESP_PLATFORM
-            // Аппаратная адаптация для ESP32 (смена порядка байтов для SPI DMA)
-            return (uint32_t)((color >> 8) | (color << 8));
-#else
-            // Оригинальный вывод для Raspberry Pi Pico
-            return (uint32_t) color;
-#endif
+    #if defined(LCD_BUFFER_SWAP_BYTES)
+        // swap для тех сборок, где нужен (SPI DMA и т.п.)
+        return (uint32_t)((color >> 8) | (color << 8));
+    #else
+        // обычный порядок (для MIPI/MPI/DPI и esp32p4)
+        return (uint32_t) color;
+    #endif
         } else if constexpr (BITS_PER_PIXEL >= 18) {
             return ((uint32_t)red << 16) | ((uint32_t)green << 8) | (uint32_t)blue;
         }
@@ -91,38 +91,26 @@ public:
         }
 
     #ifdef ESP_PLATFORM
+        uint32_t caps = MALLOC_CAP_DMA;
+
         #if defined(CONFIG_SPIRAM)
-            // Пытаемся выделить выровненно в SPIRAM
-            this->buffer_alloc = heap_caps_aligned_alloc(128, total_bytes, MALLOC_CAP_SPIRAM);
-            if (!this->buffer_alloc) {
-                // fallback: выделяем чуть больше и выравниваем вручную
-                void* raw = heap_caps_malloc(total_bytes + 127, MALLOC_CAP_SPIRAM);
-                if (raw) {
-                    uintptr_t aligned = ((uintptr_t)raw + 127) & ~(uintptr_t)127;
-                    this->buffer = (uint8_t*)aligned;
-                    this->buffer_alloc = raw;
-                } else {
-                    this->buffer = nullptr; // обработка ошибки — нет памяти
-                }
+            caps = MALLOC_CAP_SPIRAM;
+        #endif        
+
+        this->buffer_alloc = heap_caps_aligned_alloc(128, total_bytes, caps);
+        if (!this->buffer_alloc) {
+            // fallback: выделяем чуть больше и выравниваем вручную
+            void* raw = heap_caps_malloc(total_bytes + 127, caps);
+            if (raw) {
+                uintptr_t aligned = ((uintptr_t)raw + 127) & ~(uintptr_t)127;
+                this->buffer = (uint8_t*)aligned;
+                this->buffer_alloc = raw;
             } else {
-                this->buffer = (uint8_t*)this->buffer_alloc;
+                this->buffer = nullptr; // обработка ошибки — нет памяти
             }
-        #else
-            // Для внутренней DMA-памяти
-            this->buffer_alloc = heap_caps_aligned_alloc(128, total_bytes, MALLOC_CAP_DMA);
-            if (!this->buffer_alloc) {
-                void* raw = heap_caps_malloc(total_bytes + 127, MALLOC_CAP_DMA);
-                if (raw) {
-                    uintptr_t aligned = ((uintptr_t)raw + 127) & ~(uintptr_t)127;
-                    this->buffer = (uint8_t*)aligned;
-                    this->buffer_alloc = raw;
-                } else {
-                    this->buffer = nullptr;
-                }
-            } else {
-                this->buffer = (uint8_t*)this->buffer_alloc;
-            }
-        #endif
+        } else {
+            this->buffer = (uint8_t*)this->buffer_alloc;
+        }
     #else
         this->buffer = new uint8_t[total_bytes]{0};
         this->buffer_alloc = this->buffer;
@@ -270,7 +258,7 @@ public:
                     int32_t dx = x + col;
                     if (dx < 0 || dx >= screen_width) continue;
                     uint16_t c = src[col];
-            #ifdef ESP_PLATFORM
+            #if defined(LCD_BUFFER_SWAP_BYTES)
                     c = (c >> 8) | (c << 8);
             #endif
                     // Рассчет конечного физического индекса в памяти

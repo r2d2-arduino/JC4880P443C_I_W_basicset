@@ -116,11 +116,27 @@ void ST7701_MPI::init(){
     backlight_set(100);
 }
 
-bool ST7701_MPI::set_rotation(Rotation rot) {
+bool ST7701_MPI::set_rotation(Rotation rot) {    
     this->rotation = rot;
-    
 
-    return ESP_OK;
+    if (rotation == Rotation::DEGREE_0)        memory_access_control(0, 1, 0, 0, bgr, 0);
+    else if (rotation == Rotation::DEGREE_90)  memory_access_control(0, 0, 1, 0, bgr, 0);
+    else if (rotation == Rotation::DEGREE_180) memory_access_control(1, 0, 0, 0, bgr, 0);
+    else if (rotation == Rotation::DEGREE_270) memory_access_control(1, 1, 1, 0, bgr, 0);       
+
+    return true;
+}
+
+void ST7701_MPI::memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, uint8_t bgr_val, uint8_t mh) {
+    write_command(0x36);
+    uint8_t data = 0;
+    data |= (mh << 2);
+    data |= (bgr_val << 3);
+    data |= (ml << 4);
+    data |= (mv << 5);
+    data |= (mx << 6);
+    data |= (my << 7);
+    write_data(data);
 }
 
 void ST7701_MPI::test_fill(){

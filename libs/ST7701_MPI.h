@@ -85,7 +85,7 @@ enum class Rotation {
 class ST7701_MPI {
 protected:
     esp_lcd_panel_handle_t panel_handle = NULL;
-    //void memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, uint8_t bgr_val, uint8_t mh);
+    void memory_access_control(uint8_t my, uint8_t mx, uint8_t mv, uint8_t ml, uint8_t bgr_val, uint8_t mh);
 
 public:
     static constexpr const char *TAG = "ST7701_MPI";

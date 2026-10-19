@@ -12,7 +12,10 @@ extern "C" void app_main(void) {
     tft.init();
     tft.backlight_set(20);
 
+    tft.fill_screen( tft.get_color(Colors::MAGENTA) );
+
     test::text(tft);
+    //tft.test_fill();
 
     tft.show();
 

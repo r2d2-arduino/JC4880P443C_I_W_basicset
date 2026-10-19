@@ -24,6 +24,8 @@ template <uint8_t BITS_PER_PIXEL>
 class GFX_FB {
 public:
     uint8_t* buffer;
+    void* buffer_alloc = nullptr;
+
     uint16_t screen_width;
     uint16_t screen_height;
     
@@ -90,18 +92,46 @@ public:
 
     #ifdef ESP_PLATFORM
         #if defined(CONFIG_SPIRAM)
-            this->buffer = (uint8_t*)heap_caps_calloc(1, total_bytes, MALLOC_CAP_SPIRAM);
+            // Пытаемся выделить выровненно в SPIRAM
+            this->buffer_alloc = heap_caps_aligned_alloc(128, total_bytes, MALLOC_CAP_SPIRAM);
+            if (!this->buffer_alloc) {
+                // fallback: выделяем чуть больше и выравниваем вручную
+                void* raw = heap_caps_malloc(total_bytes + 127, MALLOC_CAP_SPIRAM);
+                if (raw) {
+                    uintptr_t aligned = ((uintptr_t)raw + 127) & ~(uintptr_t)127;
+                    this->buffer = (uint8_t*)aligned;
+                    this->buffer_alloc = raw;
+                } else {
+                    this->buffer = nullptr; // обработка ошибки — нет памяти
+                }
+            } else {
+                this->buffer = (uint8_t*)this->buffer_alloc;
+            }
         #else
-            this->buffer = (uint8_t*)heap_caps_calloc(1, total_bytes, MALLOC_CAP_DMA);
+            // Для внутренней DMA-памяти
+            this->buffer_alloc = heap_caps_aligned_alloc(128, total_bytes, MALLOC_CAP_DMA);
+            if (!this->buffer_alloc) {
+                void* raw = heap_caps_malloc(total_bytes + 127, MALLOC_CAP_DMA);
+                if (raw) {
+                    uintptr_t aligned = ((uintptr_t)raw + 127) & ~(uintptr_t)127;
+                    this->buffer = (uint8_t*)aligned;
+                    this->buffer_alloc = raw;
+                } else {
+                    this->buffer = nullptr;
+                }
+            } else {
+                this->buffer = (uint8_t*)this->buffer_alloc;
+            }
         #endif
     #else
         this->buffer = new uint8_t[total_bytes]{0};
+        this->buffer_alloc = this->buffer;
     #endif
     }
 
     virtual ~GFX_FB() {
     #ifdef ESP_PLATFORM
-        heap_caps_free(buffer);
+        if (buffer_alloc) heap_caps_free(buffer_alloc);
     #else
         delete[] buffer;
     #endif

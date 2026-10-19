@@ -25,24 +25,6 @@ public:
     }
 
     void show(void) {
-        //ESP_ERROR_CHECK(esp_lcd_dpi_panel_get_frame_buffer(this->panel_handle, 1, &this->buffer));
-        uint16_t *screen = (uint16_t *)this->buffer;
-        for (int y = 0; y < LCD_V_RES; y++) {
-            uint16_t color;
-            switch ((y / 100) % 8) {
-                case 0: color = 0xF800; break;  // красный
-                case 1: color = 0x07E0; break;  // зелёный
-                case 2: color = 0x001F; break;  // синий
-                case 3: color = 0xFFE0; break;  // жёлтый
-                case 4: color = 0xF81F; break;  // пурпурный
-                case 5: color = 0x07FF; break;  // голубой
-                case 6: color = 0xFFFF; break;  // белый
-                default: color = 0x0000; break; // чёрный
-            }
-            for (int x = 0; x < LCD_H_RES; x++) {
-                screen[y * LCD_H_RES + x] = color;
-            }
-        }
         // CPU -> DMA: сбросить кэш в PSRAM. Без этого часть строк не доезжает!
         ESP_ERROR_CHECK(esp_cache_msync(this->buffer, LCD_H_RES * LCD_V_RES * sizeof(uint16_t),
                                         ESP_CACHE_MSYNC_FLAG_DIR_C2M));

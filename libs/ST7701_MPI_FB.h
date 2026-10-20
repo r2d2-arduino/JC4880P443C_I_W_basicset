@@ -10,12 +10,7 @@ public:
         : ST7701_MPI(BITS_PER_PIXEL), 
           GFX_FB<BITS_PER_PIXEL>(LCD_H_RES, LCD_V_RES)
     {
-        set_rotation(rotation);
-    }
-
-    void set_rotation(Rotation rot) {
-        // 2. Программно доворачиваем на 90 градусов (Landscape) для положений 1 и 3
-        this->set_soft_rotation(rot == Rotation::DEGREE_90 || rot == Rotation::DEGREE_270);
+        this->set_rotation(rotation);
     }
 
     static inline uint32_t rgb(uint8_t red, uint8_t green, uint8_t blue) {

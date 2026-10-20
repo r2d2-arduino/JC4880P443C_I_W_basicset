@@ -1,4 +1,4 @@
-// *** GFX_FB V 0.2.6 *** //
+// *** GFX_FB V 0.2.7 *** //
 #pragma once
 #include <stdlib.h>
 #include <cmath>
@@ -20,6 +20,13 @@ enum class Colors {
     GREY
 };
 
+enum class Rotation {
+    DEGREE_0,
+    DEGREE_90,
+    DEGREE_180,
+    DEGREE_270
+};
+
 template <uint8_t BITS_PER_PIXEL>
 class GFX_FB {
 public:
@@ -31,10 +38,11 @@ public:
     
     uint16_t phys_width;    // Физическая ширина матрицы (всегда 320)
     uint16_t phys_height;   // Физическая высота матрицы (всегда 480)
-    bool soft_rotate_90;
 
     uint32_t total_pixels;
     uint32_t total_bytes;
+    Rotation rotation;
+
 
     // Универсальный метод конвертации RGB
     static inline uint32_t rgb(uint8_t red, uint8_t green, uint8_t blue) {
@@ -78,7 +86,7 @@ public:
         this->screen_width = width;
         this->screen_height = height;
         
-        this->soft_rotate_90 = false;
+        this->rotation = Rotation::DEGREE_0;
         
         this->total_pixels = (uint32_t) width * height;
         
@@ -132,12 +140,16 @@ public:
     }
     
     void set_soft_rotation(bool enable) {
-        this->soft_rotate_90 = enable;
-        if (enable) {
-            this->screen_width = this->phys_height;
+        set_rotation(enable ? Rotation::DEGREE_90 : Rotation::DEGREE_0);
+    }
+
+    void set_rotation(Rotation rot) {
+        this->rotation = rot;
+        if (rot == Rotation::DEGREE_90 || rot == Rotation::DEGREE_270) {
+            this->screen_width  = this->phys_height;
             this->screen_height = this->phys_width;
         } else {
-            this->screen_width = this->phys_width;
+            this->screen_width  = this->phys_width;
             this->screen_height = this->phys_height;
         }
     }
@@ -175,9 +187,23 @@ public:
 
         // Трансляция логических координат в физическое пространство фреймбуфера
         int16_t px = x, py = y;
-        if (soft_rotate_90) {
-            px = phys_width - 1 - y;
-            py = x;
+        switch (rotation) {
+            case Rotation::DEGREE_90:
+                px = phys_width - 1 - y;
+                py = x;
+                break;
+            case Rotation::DEGREE_180:
+                px = phys_width - 1 - x;
+                py = phys_height - 1 - y;
+                break;
+            case Rotation::DEGREE_270:
+                px = y;
+                py = phys_height - 1 - x;
+                break;
+            default: // Rotation::DEGREE_0
+                px = x;
+                py = y;
+                break;
         }
 
         if constexpr (BITS_PER_PIXEL == 4) {
@@ -208,11 +234,23 @@ public:
 
         // Трансляция границ логического прямоугольника в физический
         int16_t px0 = x0, py0 = y0, px1 = x1, py1 = y1;
-        if (soft_rotate_90) {
-            px0 = phys_width - y1;
-            py0 = x0;
-            px1 = phys_width - y0;
-            py1 = x1;
+        switch (rotation) {
+            case Rotation::DEGREE_90:
+                px0 = phys_width - y1;   py0 = x0;
+                px1 = phys_width - y0;   py1 = x1;
+                break;
+            case Rotation::DEGREE_180:
+                px0 = phys_width - x1;   py0 = phys_height - y1;
+                px1 = phys_width - x0;   py1 = phys_height - y0;
+                break;
+            case Rotation::DEGREE_270:
+                px0 = y0;                py0 = phys_height - x1;
+                px1 = y1;                py1 = phys_height - x0;
+                break;
+            default: // Rotation::DEGREE_0
+                px0 = x0;  py0 = y0;
+                px1 = x1;  py1 = y1;
+                break;
         }
 
         if constexpr (BITS_PER_PIXEL == 4) {
@@ -262,7 +300,21 @@ public:
                     c = (c >> 8) | (c << 8);
             #endif
                     // Рассчет конечного физического индекса в памяти
-                    uint32_t idx = soft_rotate_90 ? ((phys_width - 1 - dy) + dx * phys_width) : (dx + dy * phys_width);
+                    uint32_t idx;
+                    switch (rotation) {
+                        case Rotation::DEGREE_90:  
+                            idx = (phys_width - 1 - dy) + dx * phys_width; 
+                            break;
+                        case Rotation::DEGREE_180: 
+                            idx = (phys_width - 1 - dx) + (phys_height - 1 - dy) * phys_width; 
+                            break;
+                        case Rotation::DEGREE_270: 
+                            idx = dy + (phys_height - 1 - dx) * phys_width; 
+                            break;
+                        default:      
+                            idx = dx + dy * phys_width; 
+                            break;
+                    }
                     buf16[idx] = c;
                 }
             }
@@ -280,8 +332,22 @@ public:
                     uint8_t g = ((color >> 5)  & 0x3F) << 2;
                     uint8_t b =  (color & 0x1F) << 3;
 
-                    uint32_t pos = soft_rotate_90 ? ((phys_width - 1 - dy) + dx * phys_width) * 3 : (dx + dy * phys_width) * 3;
-                    buffer[pos] = r; buffer[pos + 1] = g; buffer[pos + 2] = b;
+                    uint32_t idx;
+                    switch (rotation) {
+                        case Rotation::DEGREE_90:  
+                            idx = ((phys_width - 1 - dy) + dx * phys_width) * 3; 
+                            break;
+                        case Rotation::DEGREE_180: 
+                            idx = ((phys_width - 1 - dx) + (phys_height - 1 - dy) * phys_width) * 3; 
+                            break;
+                        case Rotation::DEGREE_270: 
+                            idx = (dy + (phys_height - 1 - dx) * phys_width) * 3; 
+                            break;
+                        default:      
+                            idx = (dx + dy * phys_width) * 3; 
+                            break;
+                    }
+                    buffer[idx] = r; buffer[idx + 1] = g; buffer[idx + 2] = b;
                 }
             }
         }
@@ -307,8 +373,23 @@ public:
                     
                     if (dy < 0 || dy >= screen_height || dx < 0 || dx >= screen_width) continue;
                     
-                    uint32_t pos = soft_rotate_90 ? ((phys_width - 1 - dy) + dx * phys_width) * 3 : (dx + dy * phys_width) * 3;
-                    buffer[pos] = r; buffer[pos + 1] = g; buffer[pos + 2] = b;
+                    uint32_t idx;
+                    switch (rotation) {
+                        case Rotation::DEGREE_90:  
+                            idx = ((phys_width - 1 - dy) + dx * phys_width) * 3; 
+                            break;
+                        case Rotation::DEGREE_180: 
+                            idx = ((phys_width - 1 - dx) + (phys_height - 1 - dy) * phys_width) * 3; 
+                            break;
+                        case Rotation::DEGREE_270: 
+                            idx = (dy + (phys_height - 1 - dx) * phys_width) * 3; 
+                            break;
+                        default:      
+                            idx = (dx + dy * phys_width) * 3; 
+                            break;
+                    }
+
+                    buffer[idx] = r; buffer[idx + 1] = g; buffer[idx + 2] = b;
                 }
             }
         }

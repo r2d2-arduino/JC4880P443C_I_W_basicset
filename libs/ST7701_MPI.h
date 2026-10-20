@@ -75,13 +75,6 @@ static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     {0xD2, (uint8_t []){0x08}, 1, 0},*/
 };
 
-enum class Rotation {
-    DEGREE_0,
-    DEGREE_90,
-    DEGREE_180,
-    DEGREE_270
-};
-
 class ST7701_MPI {
 protected:
     esp_lcd_panel_handle_t panel_handle = NULL;
@@ -92,7 +85,6 @@ protected:
 
 public:
     static constexpr const char *TAG = "ST7701_MPI";
-    Rotation rotation = Rotation::DEGREE_0;
 
     ST7701_MPI( uint8_t bits_per_pixel = 16);
 

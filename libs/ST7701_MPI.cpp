@@ -143,6 +143,13 @@ void ST7701_MPI::init(){
         }
         ESP_LOGI(TAG, "SET COLMOD 0x3A = 0x%02X (%d bpp)", colmod, bits_per_pixel);
         ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x3A, &colmod, 1));
+
+        uint8_t bgr = 0x08;
+        if (bits_per_pixel == 16){
+            bgr = 0x00;
+        } 
+        ESP_LOGI(TAG, "SET BGR 0x36 = 0x%02X ", bgr);
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x36, &bgr, 1));
     }
 
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));

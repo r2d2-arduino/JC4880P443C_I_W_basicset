@@ -21,13 +21,13 @@ extern "C" void app_main(void) {
     
     //test::text(tft);
     //test::draw(tft);
-    tft.draw_image(0, 0, 480, 800, mount480x800);
+    //tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
     float elapsed_ms = elapsed_us / 1000.0f;
 
-    tft.show();
-    //tft.test_fill();
+    //tft.show();
+    tft.test_fill();
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 

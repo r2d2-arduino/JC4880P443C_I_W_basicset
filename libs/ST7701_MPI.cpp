@@ -79,7 +79,7 @@ void ST7701_MPI::init(){
     // «Поплывшие» полосы в 18/24-битном режиме — это ровно тот случай, когда
     // panel_config.bits_per_pixel = 18/24 (драйвер ждёт 3 байта на пиксель),
     // а pixel_format остался RGB565 (DPI читает из framebuffer 2 байта на пиксель).
-    esp_lcd_dpi_pixel_format_t pix_fmt;
+    lcd_color_rgb_pixel_format_t pix_fmt;
     switch (bits_per_pixel) {
         case 16:  pix_fmt = LCD_COLOR_PIXEL_FORMAT_RGB565; break; // 2 байта/пиксель
         case 18:  pix_fmt = LCD_COLOR_PIXEL_FORMAT_RGB888; break; // 3 байта/пиксель (RGB666)

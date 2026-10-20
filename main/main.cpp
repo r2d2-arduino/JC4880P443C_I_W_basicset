@@ -18,14 +18,16 @@ extern "C" void app_main(void) {
     
     uint64_t start_time = esp_timer_get_time(); 
 
+    
     //test::text(tft);
-    test::draw(tft);
-    //tft.draw_image(0, 0, 480, 800, mount480x800);
+    //test::draw(tft);
+    tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
     float elapsed_ms = elapsed_us / 1000.0f;
 
     tft.show();
+    //tft.test_fill();
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
@@ -38,3 +40,9 @@ extern "C" void app_main(void) {
 // text 13.6
 // draw 15.8
 // imag 25.0
+
+// *** P4 FB 18 800x480 *** //
+// show 
+// text 
+// draw 
+// imag 45.0

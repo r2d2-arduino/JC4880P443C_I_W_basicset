@@ -66,7 +66,11 @@ static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     {0xEF, (uint8_t []){0x08, 0x08, 0x08, 0x45, 0x3F, 0x54}, 6, 0},
     {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x00}, 5, 0},
 
-    // {0x3A, (uint8_t []){0x66}, 1, 0},
+    // COLMOD (0x3A) НЕ прошивается здесь статически!
+    // Он отправляется из ST7701_MPI::init() в зависимости от bits_per_pixel:
+    //   16 бит -> 0x55 (RGB565, 65K colors)
+    //   18 бит -> 0x66 (RGB666, 262K colors)
+    //   24 бит -> 0x77 (RGB888, 16M colors)
     {0x11, (uint8_t []){0x00}, 1, 120},
     {0x29, (uint8_t []){0x00}, 1, 20}, 
 
@@ -89,6 +93,9 @@ public:
     void backlight_init(void);
     void backlight_set(int percent);
     void init();
+
+    // Размер пикселя в БЭЙТАХ для текущего режима (2 для 16bpp, 3 для 18/24bpp)
+    uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
 
     void test_fill();
 };

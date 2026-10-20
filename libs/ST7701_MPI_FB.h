@@ -27,8 +27,14 @@ public:
     }
 
     void show(void) {
+        // Размер пикселя в байтах: 2 для 16bpp, 3 для 18/24bpp.
+        // Раньше здесь жёстко стоял sizeof(uint16_t) — при 18/24 битах DPI
+        // считал буфер вдвое меньше нужного, отсюда и «поплывшие» полосы.
+        const size_t bpp = this->bytes_per_pixel();
+        const size_t fb_bytes = (size_t)LCD_H_RES * LCD_V_RES * bpp;
+
         // CPU -> DMA: сбросить кэш в PSRAM. Без этого часть строк не доезжает!
-        ESP_ERROR_CHECK(esp_cache_msync(this->buffer, LCD_H_RES * LCD_V_RES * sizeof(uint16_t),
+        ESP_ERROR_CHECK(esp_cache_msync(this->buffer, fb_bytes,
                                         ESP_CACHE_MSYNC_FLAG_DIR_C2M));
 
         ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(this->panel_handle, 0, 0, LCD_H_RES, LCD_V_RES, this->buffer));

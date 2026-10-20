@@ -117,13 +117,19 @@ void ST7701_MPI::init(){
             .use_mipi_interface = 1,
         },
     };
+
+    lcd_rgb_element_order_t bgr = LCD_RGB_ELEMENT_ORDER_BGR;
+    if (bits_per_pixel == 16){
+        bgr = LCD_RGB_ELEMENT_ORDER_RGB;
+    }
+
     esp_lcd_panel_dev_config_t panel_config = {
         .reset_gpio_num = LCD_RST_GPIO,      // GPIO5, как BSP_LCD_RST в демо
-        .rgb_ele_order  = LCD_RGB_ELEMENT_ORDER_RGB,
+        .rgb_ele_order  = bgr,
         .bits_per_pixel = bits_per_pixel,
         .vendor_config  = &vendor_config,    // data_endian НЕ трогаем, как в демо
     };
-    
+
     ESP_ERROR_CHECK(esp_lcd_new_panel_st7701(io_handle, &panel_config, &panel_handle));
 
     ESP_LOGI(TAG, "STEP 5: reset -> init");
@@ -143,13 +149,6 @@ void ST7701_MPI::init(){
         }
         ESP_LOGI(TAG, "SET COLMOD 0x3A = 0x%02X (%d bpp)", colmod, bits_per_pixel);
         ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x3A, &colmod, 1));
-
-        uint8_t bgr = 0x08;
-        if (bits_per_pixel == 16){
-            bgr = 0x00;
-        } 
-        ESP_LOGI(TAG, "SET BGR 0x36 = 0x%02X ", bgr);
-        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x36, &bgr, 1));
     }
 
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));

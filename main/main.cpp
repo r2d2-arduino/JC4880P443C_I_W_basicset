@@ -4,12 +4,13 @@
 #include "driver/ledc.h"
 #include "esp_log.h"
 #include "../libs/ST7701_MPI_FB.h"
-#include "../images/mount480x800_16b.h"
+//#include "../images/mount480x800_16b.h"
+#include "../images/mount480x800.h"
 
 #include "test_helper.h"
 
 extern "C" void app_main(void) {
-    ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
+    ST7701_MPI_FB<18> tft(Rotation::DEGREE_0);
     //tft.init();
     tft.backlight_set(20);
 
@@ -18,8 +19,8 @@ extern "C" void app_main(void) {
     uint64_t start_time = esp_timer_get_time(); 
 
     //test::text(tft);
-    //test::draw(tft);
-    tft.draw_image(0, 0, 480, 800, mount480x800);
+    test::draw(tft);
+    //tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
     float elapsed_ms = elapsed_us / 1000.0f;

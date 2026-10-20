@@ -13,12 +13,12 @@
 
 namespace test {
 
-    void text(ST7701_MPI_FB<16>& tft) {
+    void text(ST7701_MPI_FB<18>& tft) {
         const char* text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
         tft.draw_text(0, 0, text, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
     }
 
-    void draw(ST7701_MPI_FB<16>& tft) {
+    void draw(ST7701_MPI_FB<18>& tft) {
         uint16_t SCREEN_WIDTH  = tft.screen_width;
         uint16_t SCREEN_HEIGHT = tft.screen_height;
         

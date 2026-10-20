@@ -4,8 +4,12 @@
 ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
     ESP_LOGI(TAG, "=== Start ST7701 ===");
 
+    // Поддерживаем только 16 / 18 / 24 бит (кратные байтам форматы)
+    if (bits_per_pixel != 16 && bits_per_pixel != 18 && bits_per_pixel != 24) {
+        ESP_LOGE(TAG, "Unsupported bits_per_pixel=%d, falling back to 16", bits_per_pixel);
+        bits_per_pixel = 16;
+    }
     this->bits_per_pixel = bits_per_pixel;
-    //uint8_t bytes_pp = (bits_per_pixel >= 18) ? 3 : 2;
 
     this->init();
 }
@@ -69,12 +73,24 @@ void ST7701_MPI::init(){
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_dbi(mipi_dsi_bus, &dbi_config, &io_handle));
 
-    ESP_LOGI(TAG, "STEP 3: DPI (28 МГц, 42/12/42, 8/2/166)");
+    ESP_LOGI(TAG, "STEP 3: DPI (%d bpp)", bits_per_pixel);
+
+    // ВАЖНО: формат пикселей DPI-контроллера должен СООТВЕТСТВОВАТЬ bits_per_pixel.
+    // «Поплывшие» полосы в 18/24-битном режиме — это ровно тот случай, когда
+    // panel_config.bits_per_pixel = 18/24 (драйвер ждёт 3 байта на пиксель),
+    // а pixel_format остался RGB565 (DPI читает из framebuffer 2 байта на пиксель).
+    esp_lcd_dpi_pixel_format_t pix_fmt;
+    switch (bits_per_pixel) {
+        case 16:  pix_fmt = LCD_COLOR_PIXEL_FORMAT_RGB565; break; // 2 байта/пиксель
+        case 18:  pix_fmt = LCD_COLOR_PIXEL_FORMAT_RGB888; break; // 3 байта/пиксель (RGB666)
+        default:  pix_fmt = LCD_COLOR_PIXEL_FORMAT_RGB888; break; // 24 бит: тоже 3 байта/пиксель
+    }
+
     esp_lcd_dpi_panel_config_t dpi_config = {
         .virtual_channel    = 0,
         .dpi_clk_src        = MIPI_DSI_DPI_CLK_SRC_DEFAULT,
         .dpi_clock_freq_mhz = 28,
-        .pixel_format       = LCD_COLOR_PIXEL_FORMAT_RGB565,
+        .pixel_format       = pix_fmt,
         .num_fbs            = 1,   // в демо: CONFIG_BSP_LCD_DPI_BUFFER_NUMS
         .video_timing = {
             .h_size            = LCD_H_RES,
@@ -112,6 +128,23 @@ void ST7701_MPI::init(){
 
     ESP_LOGI(TAG, "STEP 5: reset -> init");
     ESP_ERROR_CHECK(esp_lcd_panel_reset(panel_handle));   // явно, как в демо
+
+    // COLMOD (0x3A) — переключение глубины цвета самой панели ST7701.
+    // Должен быть согласован с pixel_format DPI-контроллера и bits_per_pixel:
+    //   0x55 = RGB565 (16 бит), 0x66 = RGB666 (18 бит), 0x77 = RGB888 (24 бит).
+    // Драйвер esp_lcd_st7701 сам COLMOD не шлёт, поэтому делаем это здесь,
+    // до команды Sleep Out (0x11) из списка инициализации.
+    {
+        uint8_t colmod;
+        switch (bits_per_pixel) {
+            case 16:  colmod = 0x55; break;
+            case 18:  colmod = 0x66; break;
+            default:  colmod = 0x77; break;
+        }
+        ESP_LOGI(TAG, "SET COLMOD 0x3A = 0x%02X (%d bpp)", colmod, bits_per_pixel);
+        ESP_ERROR_CHECK(esp_lcd_panel_io_tx_param(io_handle, 0x3A, &colmod, 1));
+    }
+
     ESP_ERROR_CHECK(esp_lcd_panel_init(panel_handle));
 
 
@@ -121,26 +154,38 @@ void ST7701_MPI::init(){
 
 void ST7701_MPI::test_fill(){
     ESP_LOGI(TAG, "STEP 6: framebuffer + msync");
+    const uint8_t bpp = bytes_per_pixel();   // 2 для RGB565, 3 для RGB666/RGB888
     void *fb = NULL;
     ESP_ERROR_CHECK(esp_lcd_dpi_panel_get_frame_buffer(panel_handle, 1, &fb));
-    uint16_t *screen = (uint16_t *)fb;
+
     for (int y = 0; y < LCD_V_RES; y++) {
-        uint16_t color;
+        uint8_t r, g, b;
         switch ((y / 100) % 8) {
-            case 0: color = 0xF800; break;  // красный
-            case 1: color = 0x07E0; break;  // зелёный
-            case 2: color = 0x001F; break;  // синий
-            case 3: color = 0xFFE0; break;  // жёлтый
-            case 4: color = 0xF81F; break;  // пурпурный
-            case 5: color = 0x07FF; break;  // голубой
-            case 6: color = 0xFFFF; break;  // белый
-            default: color = 0x0000; break; // чёрный
+            case 0: r=255; g=0;   b=0;   break;  // красный
+            case 1: r=0;   g=255; b=0;   break;  // зелёный
+            case 2: r=0;   g=0;   b=255; break;  // синий
+            case 3: r=255; g=255; b=0;   break;  // жёлтый
+            case 4: r=255; g=0;   b=255; break;  // пурпурный
+            case 5: r=0;   g=255; b=255; break;  // голубой
+            case 6: r=255; g=255; b=255; break;  // белый
+            default:r=0;   g=0;   b=0;   break;  // чёрный
         }
-        for (int x = 0; x < LCD_H_RES; x++) {
-            screen[y * LCD_H_RES + x] = color;
+        uint8_t *row = (uint8_t *)fb + (size_t)y * LCD_H_RES * bpp;
+        if (bpp == 2) {
+            // RGB565: (R>>3)<<11 | (G>>2)<<5 | (B>>3), little-endian в памяти
+            uint16_t c565 = ((uint16_t)(r >> 3) << 11) | ((uint16_t)(g >> 2) << 5) | (uint16_t)(b >> 3);
+            uint16_t *row16 = (uint16_t *)row;
+            for (int x = 0; x < LCD_H_RES; x++) row16[x] = c565;
+        } else {
+            // RGB888/RGB666: байты R, G, B подряд (младшие биты при 666 отбрасываются панелью)
+            for (int x = 0; x < LCD_H_RES; x++) {
+                row[x * 3]     = r;
+                row[x * 3 + 1] = g;
+                row[x * 3 + 2] = b;
+            }
         }
     }
     // CPU -> DMA: сбросить кэш в PSRAM. Без этого часть строк не доезжает!
-    ESP_ERROR_CHECK(esp_cache_msync(fb, LCD_H_RES * LCD_V_RES * sizeof(uint16_t),
+    ESP_ERROR_CHECK(esp_cache_msync(fb, (size_t)LCD_H_RES * LCD_V_RES * bpp,
                                     ESP_CACHE_MSYNC_FLAG_DIR_C2M));
 }

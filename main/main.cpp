@@ -34,13 +34,11 @@ extern "C" void app_main(void) {
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
     SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
-    p4_cfg.pwr_gpio = 45;             // номер GPIO ключа AO3401 уточните по схеме
     SD_MMC sd_p4(p4_cfg);
 
     SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     if (fs->mount() == ESP_OK) {
         fs->list_files("/sdcard/jpeg");
-        vTaskDelay(pdMS_TO_TICKS(1000));
         fs->unmount();
     }
 

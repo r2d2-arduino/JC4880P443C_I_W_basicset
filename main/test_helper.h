@@ -7,6 +7,6 @@
 //#include "../libs/AudioPlayer.h"
 
 namespace test {
-    void text(ST7701_MPI_FB<18>& tft);
-    void draw(ST7701_MPI_FB<18>& tft);
+    void text(ST7701_MPI_FB<16>& tft);
+    void draw(ST7701_MPI_FB<16>& tft);
 }

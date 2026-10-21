@@ -1,5 +1,6 @@
 idf_component_register(
-    SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp" 
+    SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp"
+        "../libs/SD_FS.cpp" "../libs/SD_MMC.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
         esp_lcd 
@@ -8,4 +9,6 @@ idf_component_register(
         driver
         esp_timer
         esp_jpeg
+        #SDMMC reqs
+        fatfs sdmmc esp_driver_sdmmc esp_driver_gpio
 )

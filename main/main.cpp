@@ -4,13 +4,15 @@
 #include "driver/ledc.h"
 #include "esp_log.h"
 #include "../libs/ST7701_MPI_FB.h"
+#include "../libs/SD_MMC.h"
+
 //#include "../images/mount480x800_16b.h"
 #include "../images/mount480x800.h"
 
 #include "test_helper.h"
 
 extern "C" void app_main(void) {
-    ST7701_MPI_FB<18> tft(Rotation::DEGREE_0);
+    ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
     //tft.init();
     tft.backlight_set(20);
 
@@ -20,8 +22,8 @@ extern "C" void app_main(void) {
 
     
     //test::text(tft);
-    //test::draw(tft);
-    tft.draw_image(0, 0, 480, 800, mount480x800);
+    test::draw(tft);
+    //tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
     float elapsed_ms = elapsed_us / 1000.0f;
@@ -30,6 +32,17 @@ extern "C" void app_main(void) {
     //tft.test_fill();
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
+
+    SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
+    p4_cfg.pwr_gpio = 45;             // номер GPIO ключа AO3401 уточните по схеме
+    SD_MMC sd_p4(p4_cfg);
+
+    SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
+    if (fs->mount() == ESP_OK) {
+        fs->list_files("/sdcard");
+        vTaskDelay(pdMS_TO_TICKS(1000));
+        fs->unmount();
+    }
 
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));

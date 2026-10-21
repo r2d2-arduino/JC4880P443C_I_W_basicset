@@ -39,7 +39,7 @@ extern "C" void app_main(void) {
 
     SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     if (fs->mount() == ESP_OK) {
-        fs->list_files("/sdcard");
+        fs->list_files("/sdcard/jpeg");
         vTaskDelay(pdMS_TO_TICKS(1000));
         fs->unmount();
     }

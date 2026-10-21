@@ -3,6 +3,7 @@
 #include "driver/sdmmc_host.h"
 #include "driver/sdmmc_defs.h"
 #include "driver/gpio.h"
+#include "esp_ldo_regulator.h"
 
 /** SD-карта в нативном SDIO-режиме через SDMMC-хост (JC4880P443C, ESP32-P4). */
 class SD_MMC : public SD_FS {
@@ -17,9 +18,11 @@ public:
         gpio_num_t d3  = GPIO_NUM_42;
         uint8_t  width = 4;              // 4-bit SDIO; для отладки можно 1
         uint32_t max_freq_khz = 40000;   // для отладки можно 20000 или 400
-        int      pwr_gpio     = -1;      // GPIO ключа питания карты (AO3401); -1 = ключа нет
+        int      pwr_gpio     = 45;      // GPIO ключа питания карты (AO3401); -1 = ключа нет
         uint8_t  pwr_on_level = 0;       // high-side PMOS: 0 = питание включено
         bool     internal_pullups = false;
+        int ldo_chan = 4;      // канал внутреннего LDO, питающий карту (нет ESP_LDO_VO4); -1 = шина внешняя
+        int ldo_mv   = 3300;
     };
 
     SD_MMC() = default;
@@ -27,8 +30,11 @@ public:
     ~SD_MMC() override;
 
     esp_err_t mount(void) override;
+    esp_err_t unmount(void) override;
 
 private:
     void set_power(bool on);
     Config _cfg;
+
+    esp_ldo_channel_handle_t _ldo = nullptr;
 };

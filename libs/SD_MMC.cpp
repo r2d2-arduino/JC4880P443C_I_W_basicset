@@ -26,6 +26,23 @@ esp_err_t SD_MMC::mount(void) {
 
     auto mount_config = default_mount_config();
 
+    // 1) Включить внутренний LDO — шину питания карты (ESP_LDO_VO4)
+    if (_cfg.ldo_chan >= 0 && !_ldo) {
+        esp_ldo_channel_config_t ldo_cfg = {
+            .chan_id    = _cfg.ldo_chan,
+            .voltage_mv = _cfg.ldo_mv,
+        };
+        esp_err_t lret = esp_ldo_acquire_channel(&ldo_cfg, &_ldo);
+        if (lret != ESP_OK) {
+            // Канал мог быть захвачен раньше другим кодом (тогда шина уже включена)
+            ESP_LOGW(TAG, "LDO%d: acquire -> %s (продолжаем)", _cfg.ldo_chan, esp_err_to_name(lret));
+        } else {
+            ESP_LOGI(TAG, "LDO%d включён: %d mV", _cfg.ldo_chan, _cfg.ldo_mv);
+        }
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+
+
     // Power-cycle карты через ключ питания (если он есть на плате)
     if (_cfg.pwr_gpio >= 0) {
         set_power(false);
@@ -64,4 +81,15 @@ esp_err_t SD_MMC::mount(void) {
     sdmmc_card_print_info(stdout, _card);
     _mounted = true;
     return ESP_OK;
+}
+
+esp_err_t SD_MMC::unmount(void) {
+    set_power(false);
+    if (_ldo) {
+        esp_ldo_release_channel(_ldo);
+        _ldo = nullptr;
+    }
+
+    esp_err_t ret = SD_FS::unmount();
+    return ret;
 }

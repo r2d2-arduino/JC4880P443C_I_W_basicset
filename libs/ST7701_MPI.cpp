@@ -240,18 +240,29 @@ bool ST7701_MPI::init_touch(void)
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &tp_io));
 
     // 5. Конфигурация Touch
-    // ВАЖНО: rst/int передаём как -1 (GPIO_NUM_NC)!
-    // Мы уже выполнили корректный hardware-reset с выбором адреса 0x5D выше.
-    // Если оставить реальные пины, драйвер gt911 при инициализации сам дёргает
-    // RST по «упрощённой» процедуре, при которой INT на момент подъёма RST
-    // находится в Hi-Z, GT911 залипает на адресе 0x14 и NACK'ает чтение конфига.
+    // ВАЖНО: rst_gpio_num = GPIO_NUM_NC — сброс с выбором адреса 0x5D мы уже
+    // выполнили вручную выше. Если передать реальный RST-пин, драйвер gt911
+    // при инициализации сам дёргает его по «упрощённой» процедуре, при которой
+    // INT на момент подъёма RST находится в Hi-Z, GT911 залипает на адресе
+    // 0x14 и NACK'ает чтение конфига.
+    // ВАЖНО: int_gpio_num ОБЯЗАТЕЛЬНО должен быть реальным пином (TOUCH_INT_GPIO)!
+    // Алгоритм esp_lcd_touch_read_data() в обход прерываний работает так:
+    //   1) переводит INT в output-low на ~1 мс («синхронизация» с чипом);
+    //   2) возвращает INT в input;
+    //   3) читает регистр 0x814E. GT911 после такого импульса на INT выставляет
+    //      координаты в буфер и ставит 0x814E = 0x80|n. Если же INT = GPIO_NUM_NC,
+    //      шага 1 нет, чип «спит», 0x814E всегда 0 — инициализация проходит,
+    //      но тач никогда не отрабатывает (наш предыдущий случай).
     esp_lcd_touch_config_t tp_cfg = {};
     tp_cfg.x_max = LCD_H_RES;
     tp_cfg.y_max = LCD_V_RES;
-    tp_cfg.rst_gpio_num = GPIO_NUM_NC;
-    tp_cfg.int_gpio_num = GPIO_NUM_NC;
+    tp_cfg.rst_gpio_num = GPIO_NUM_NC;          // сброс уже выполнен вручную выше
+    tp_cfg.int_gpio_num = TOUCH_INT_GPIO;       // нужен для read_data()!
+    // INT на момент инициализации удержан высоким (OD + pull-up, см. выше),
+    // а GT9xx в режиме опроса держит INT низко между событиями.
+    // Поэтому активный уровень прерывания — LOW.
     tp_cfg.levels.reset = 0;
-    tp_cfg.levels.interrupt = 0;
+    tp_cfg.levels.interrupt = 0;                // active low
     tp_cfg.flags.swap_xy = 0;
     tp_cfg.flags.mirror_x = 0;
     tp_cfg.flags.mirror_y = 0;
@@ -262,6 +273,10 @@ bool ST7701_MPI::init_touch(void)
                  esp_err_to_name(err), err);
         return false;
     }
+
+    // Диагностика: проверим, отвечает ли чип на опрос координат без касания.
+    // Если touch_cnt прикоса остаётся 0 даже при нажатии — проблема в проводке INT/RST.
+    esp_lcd_touch_read_data(touch_handle);
     ESP_LOGI(TAG, "Тачскрин успешно инициализирован.");
     return true;
 }

@@ -158,6 +158,93 @@ void ST7701_MPI::init(){
     backlight_set(100);
 }
 
+bool ST7701_MPI::init_touch(void)
+{
+    ESP_LOGI(TAG, "Touch: Hardware Reset sequence (Target Addr: 0x5D)");
+    
+    // 1. Настраиваем RST и INT как выходы для процедуры Reset
+    gpio_config_t rst_cfg = {};
+    rst_cfg.pin_bit_mask = BIT64(TOUCH_RST_GPIO);
+    rst_cfg.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&rst_cfg);
+
+    gpio_config_t int_cfg = {};
+    int_cfg.pin_bit_mask = BIT64(TOUCH_INT_GPIO);
+    int_cfg.mode = GPIO_MODE_OUTPUT;
+    gpio_config(&int_cfg);
+
+    // 2. Строгая последовательность Reset по даташиту GT911 для выбора адреса 0x5D
+    // T1: INT и RST в низком уровне (>= 10ms)
+    gpio_set_level(TOUCH_INT_GPIO, 0);
+    gpio_set_level(TOUCH_RST_GPIO, 0);
+    vTaskDelay(pdMS_TO_TICKS(10)); 
+    
+    // T2: INT в высокий уровень (выбор адреса 0x5D!), RST всё ещё низкий
+    gpio_set_level(TOUCH_INT_GPIO, 1);
+    vTaskDelay(pdMS_TO_TICKS(10)); 
+    
+    // T3: RST в высокий уровень
+    gpio_set_level(TOUCH_RST_GPIO, 1);
+    vTaskDelay(pdMS_TO_TICKS(10)); 
+    
+    // T4: Ожидание внутренней инициализации GT911 (>= 50ms)
+    vTaskDelay(pdMS_TO_TICKS(100)); 
+    
+    // Освобождаем INT, чтобы драйвер esp_lcd_touch смог позже настроить его как Input
+    gpio_reset_pin(TOUCH_INT_GPIO);
+
+    // 3. Создаем шину I2C
+    ESP_LOGI(TAG, "Touch: create I2C bus (SDA=%d SCL=%d)", TOUCH_I2C_SDA, TOUCH_I2C_SCL);
+    i2c_master_bus_config_t bus_cfg = {};
+    bus_cfg.i2c_port       = I2C_NUM_1;
+    bus_cfg.sda_io_num     = TOUCH_I2C_SDA;
+    bus_cfg.scl_io_num     = TOUCH_I2C_SCL;
+    bus_cfg.clk_source     = I2C_CLK_SRC_DEFAULT;
+    bus_cfg.glitch_ignore_cnt = 7;
+    
+    // ВАЖНО: Включаем внутренние pull-up ESP32. 
+    // Это уберет "фантомные" адреса (0x18, 0x36) из-за шума на шине.
+    bus_cfg.flags.enable_internal_pullup = true; 
+    ESP_ERROR_CHECK(i2c_new_master_bus(&bus_cfg, &i2c_bus));
+
+    // Сканирование для проверки (теперь должен найтись только 0x5D и, возможно, RTC 0x51)
+    ESP_LOGI(TAG, "Touch: scan bus");
+    for (uint8_t addr = 0x08; addr < 0x78; addr++) {
+        if (i2c_master_probe(i2c_bus, addr, 10) == ESP_OK) {
+            ESP_LOGI(TAG, "found 0x%02x", addr);
+        }
+    }
+
+    // 4. Конфигурация IO (заполняем поля последовательно, чтобы C++ не ругался на порядок)
+    esp_lcd_panel_io_handle_t tp_io = NULL;
+    esp_lcd_panel_io_i2c_config_t io_cfg = {};   
+    io_cfg.dev_addr            = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS; // 0x5D
+    io_cfg.control_phase_bytes = 1;
+    io_cfg.dc_bit_offset       = 0;
+    io_cfg.lcd_cmd_bits        = 16;
+    io_cfg.lcd_param_bits      = 8;
+    io_cfg.flags.dc_low_on_data = 0;
+    io_cfg.scl_speed_hz        = 400 * 1000; 
+    
+    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &tp_io));
+
+    // 5. Конфигурация Touch
+    esp_lcd_touch_config_t tp_cfg = {};
+    tp_cfg.x_max = LCD_H_RES;
+    tp_cfg.y_max = LCD_V_RES;
+    tp_cfg.rst_gpio_num = TOUCH_RST_GPIO;
+    tp_cfg.int_gpio_num = TOUCH_INT_GPIO;
+    tp_cfg.levels.reset = 0;
+    tp_cfg.levels.interrupt = 0;
+    tp_cfg.flags.swap_xy = 0;
+    tp_cfg.flags.mirror_x = 0;
+    tp_cfg.flags.mirror_y = 0;
+
+    ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_gt911(tp_io, &tp_cfg, &touch_handle));
+    ESP_LOGI(TAG, "Тачскрин успешно инициализирован.");
+    return true;
+}
+
 void ST7701_MPI::test_fill(){
     ESP_LOGI(TAG, "STEP 6: framebuffer + msync");
     const uint8_t bpp = bytes_per_pixel();   // 2 для RGB565, 3 для RGB666/RGB888

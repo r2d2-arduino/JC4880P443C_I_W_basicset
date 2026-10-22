@@ -37,6 +37,30 @@ dependencies:
     - esp32s31
     - esp32p4
     version: 2.0.3
+  espressif/esp_lcd_touch:
+    component_hash: 3f85a7d95af876f1a6ecca8eb90a81614890d0f03a038390804e5a77e2caf862
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4.2'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    version: 1.2.1
+  espressif/esp_lcd_touch_gt911:
+    component_hash: 737bdf29e0823eacf041381e81db2aaf5d378f3b5417df7f415f83319e3e790b
+    dependencies:
+    - name: espressif/esp_lcd_touch
+      registry_url: https://components.espressif.com
+      require: public
+      version: ^1.2.0
+    - name: idf
+      require: private
+      version: '>=5.2'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 1.2.1
   idf:
     source:
       type: idf
@@ -44,7 +68,8 @@ dependencies:
 direct_dependencies:
 - espressif/esp_jpeg
 - espressif/esp_lcd_st7701
+- espressif/esp_lcd_touch_gt911
 - idf
-manifest_hash: 9b91e0fe0a4c5dd65ad2f43414fbf2887c9f3645990ce70be2a4d34f25f72463
+manifest_hash: f3aca5ce964b239134340fc91bdd3d8d17cf1f811597075b47077ceea4c69e26
 target: esp32p4
 version: 2.0.0

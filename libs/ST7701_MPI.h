@@ -12,6 +12,8 @@
 #include "esp_lcd_mipi_dsi.h"
 #include "esp_lcd_st7701.h"
 #include "esp_cache.h"
+#include "driver/i2c_master.h"
+#include "esp_lcd_touch_gt911.h"
 
 #define LCD_BACKLIGHT_GPIO  GPIO_NUM_23
 #define LCD_RST_GPIO        GPIO_NUM_5
@@ -20,6 +22,11 @@
 
 #define MIPI_DSI_PHY_PWR_LDO_CHAN       3
 #define MIPI_DSI_PHY_PWR_LDO_VOLTAGE_MV 2500
+
+#define TOUCH_I2C_SDA   GPIO_NUM_7    // net RTC_DAT/SDA1
+#define TOUCH_I2C_SCL   GPIO_NUM_8    // net RTC_CLK/SCL1
+#define TOUCH_RST_GPIO  GPIO_NUM_22
+#define TOUCH_INT_GPIO  GPIO_NUM_21
 
 static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x13}, 5, 0},
@@ -85,6 +92,8 @@ protected:
     esp_lcd_panel_io_handle_t io_handle = NULL;
     uint8_t bits_per_pixel = 16;
 
+    i2c_master_bus_handle_t i2c_bus = nullptr;
+
 public:
     static constexpr const char *TAG = "ST7701_MPI";
 
@@ -96,6 +105,9 @@ public:
 
     // Размер пикселя в БЭЙТАХ для текущего режима (2 для 16bpp, 3 для 18/24bpp)
     uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
+    esp_lcd_touch_handle_t  touch_handle;
+    
 
     void test_fill();
+    bool init_touch();
 };

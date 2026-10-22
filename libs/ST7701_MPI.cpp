@@ -190,8 +190,19 @@ bool ST7701_MPI::init_touch(void)
     // T4: Ожидание внутренней инициализации GT911 (>= 50ms)
     vTaskDelay(pdMS_TO_TICKS(100)); 
     
-    // Освобождаем INT, чтобы драйвер esp_lcd_touch смог позже настроить его как Input
-    gpio_reset_pin(TOUCH_INT_GPIO);
+    // ВАЖНО: НЕ используем gpio_reset_pin() для INT!
+    // На ESP32-P4 gpio_reset_pin() переводит пин в input-only БЕЗ подтяжки,
+    // линия INT «висит», GT911 не выходит из стартового режима и NACK'ает
+    // все I2C-транзакции (отсюда "i2c transaction failed" в read_cfg).
+    // По даташиту GT9xx INT должен быть open-drain с pull-up:
+    gpio_config_t int_final_cfg = {};
+    int_final_cfg.pin_bit_mask = BIT64(TOUCH_INT_GPIO);
+    int_final_cfg.mode = GPIO_MODE_OUTPUT_OD;      // open-drain
+    int_final_cfg.pull_up_en = GPIO_PULLUP_ENABLE; // внутренний pull-up ~45k
+    int_final_cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
+    int_final_cfg.intr_type = GPIO_INTR_DISABLE;
+    gpio_config(&int_final_cfg);
+    gpio_set_level(TOUCH_INT_GPIO, 1);             // освободить линию (OD = Hi-Z + pull-up)
 
     // 3. Создаем шину I2C
     ESP_LOGI(TAG, "Touch: create I2C bus (SDA=%d SCL=%d)", TOUCH_I2C_SDA, TOUCH_I2C_SCL);
@@ -229,18 +240,28 @@ bool ST7701_MPI::init_touch(void)
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &tp_io));
 
     // 5. Конфигурация Touch
+    // ВАЖНО: rst/int передаём как -1 (GPIO_NUM_NC)!
+    // Мы уже выполнили корректный hardware-reset с выбором адреса 0x5D выше.
+    // Если оставить реальные пины, драйвер gt911 при инициализации сам дёргает
+    // RST по «упрощённой» процедуре, при которой INT на момент подъёма RST
+    // находится в Hi-Z, GT911 залипает на адресе 0x14 и NACK'ает чтение конфига.
     esp_lcd_touch_config_t tp_cfg = {};
     tp_cfg.x_max = LCD_H_RES;
     tp_cfg.y_max = LCD_V_RES;
-    tp_cfg.rst_gpio_num = TOUCH_RST_GPIO;
-    tp_cfg.int_gpio_num = TOUCH_INT_GPIO;
+    tp_cfg.rst_gpio_num = GPIO_NUM_NC;
+    tp_cfg.int_gpio_num = GPIO_NUM_NC;
     tp_cfg.levels.reset = 0;
     tp_cfg.levels.interrupt = 0;
     tp_cfg.flags.swap_xy = 0;
     tp_cfg.flags.mirror_x = 0;
     tp_cfg.flags.mirror_y = 0;
 
-    ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_gt911(tp_io, &tp_cfg, &touch_handle));
+    esp_err_t err = esp_lcd_touch_new_i2c_gt911(tp_io, &tp_cfg, &touch_handle);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Touch init failed: %s (0x%x). Проверьте питание тач-части, подтяжки SDA/SCL и переподключение FPC-шлейфа.",
+                 esp_err_to_name(err), err);
+        return false;
+    }
     ESP_LOGI(TAG, "Тачскрин успешно инициализирован.");
     return true;
 }

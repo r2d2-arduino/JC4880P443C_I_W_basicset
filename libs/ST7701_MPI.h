@@ -105,9 +105,13 @@ public:
 
     // Размер пикселя в БЭЙТАХ для текущего режима (2 для 16bpp, 3 для 18/24bpp)
     uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
-    esp_lcd_touch_handle_t  touch_handle;
+    esp_lcd_touch_handle_t  touch_handle = NULL;
+    esp_lcd_panel_io_handle_t tp_io_handle = NULL;
     
 
     void test_fill();
     bool init_touch();
+    // Чтение точек касания (обёртка над read_data/get_data). Возвращает true,
+    // если есть хотя бы одна точка; *out_count заполняется числом точек.
+    bool read_touch(esp_lcd_touch_point_data_t *points, uint8_t max_points, uint8_t *out_count);
 };

@@ -194,15 +194,17 @@ bool ST7701_MPI::init_touch(void)
     // На ESP32-P4 gpio_reset_pin() переводит пин в input-only БЕЗ подтяжки,
     // линия INT «висит», GT911 не выходит из стартового режима и NACK'ает
     // все I2C-транзакции (отсюда "i2c transaction failed" в read_cfg).
-    // По даташиту GT9xx INT должен быть open-drain с pull-up:
+    // После выбора адреса оставляем INT обычным входом с pull-up.
+    // НЕ делаем его OUTPUT_OD: драйвер gt911 в esp_lcd_touch_read_data() сам
+    // переключает INT (output-low -> input) для строба координат, а OD-режим
+    // конфликтовал с этим (линия могла залипаться, touch_cnt всегда 0).
     gpio_config_t int_final_cfg = {};
     int_final_cfg.pin_bit_mask = BIT64(TOUCH_INT_GPIO);
-    int_final_cfg.mode = GPIO_MODE_OUTPUT_OD;      // open-drain
+    int_final_cfg.mode = GPIO_MODE_INPUT;          // вход для строба read_data()
     int_final_cfg.pull_up_en = GPIO_PULLUP_ENABLE; // внутренний pull-up ~45k
     int_final_cfg.pull_down_en = GPIO_PULLDOWN_DISABLE;
     int_final_cfg.intr_type = GPIO_INTR_DISABLE;
     gpio_config(&int_final_cfg);
-    gpio_set_level(TOUCH_INT_GPIO, 1);             // освободить линию (OD = Hi-Z + pull-up)
 
     // 3. Создаем шину I2C
     ESP_LOGI(TAG, "Touch: create I2C bus (SDA=%d SCL=%d)", TOUCH_I2C_SDA, TOUCH_I2C_SCL);
@@ -258,11 +260,13 @@ bool ST7701_MPI::init_touch(void)
     tp_cfg.y_max = LCD_V_RES;
     tp_cfg.rst_gpio_num = GPIO_NUM_NC;          // сброс уже выполнен вручную выше
     tp_cfg.int_gpio_num = TOUCH_INT_GPIO;       // нужен для read_data()!
-    // INT на момент инициализации удержан высоким (OD + pull-up, см. выше),
-    // а GT9xx в режиме опроса держит INT низко между событиями.
-    // Поэтому активный уровень прерывания — LOW.
-    tp_cfg.levels.reset = 0;
-    tp_cfg.levels.interrupt = 0;                // active low
+    // После сброса INT удерживается pull-up'ом в HIGH (адрес 0x5D выбран).
+    // В рабочем режиме GT9xx в режиме опроса держит INT высоко между событиями
+    // и опускает его на импульс при появлении касания. Драйвер gt911 использует
+    // этот пин именно для строба read_data() (output-low -> input), поэтому
+    // уровень активности указываем HIGH (как в эталонных конфигах espressif).
+    tp_cfg.levels.reset = 0;                    // active low (RST)
+    tp_cfg.levels.interrupt = 1;                // active high (INT idle high)
     tp_cfg.flags.swap_xy = 0;
     tp_cfg.flags.mirror_x = 0;
     tp_cfg.flags.mirror_y = 0;
@@ -274,11 +278,28 @@ bool ST7701_MPI::init_touch(void)
         return false;
     }
 
-    // Диагностика: проверим, отвечает ли чип на опрос координат без касания.
-    // Если touch_cnt прикоса остаётся 0 даже при нажатии — проблема в проводке INT/RST.
-    esp_lcd_touch_read_data(touch_handle);
+    // Сохраняем IO-ручку, чтобы иметь возможность читать регистры GT911 напрямую
+    tp_io_handle = tp_io;
+
+    // Диагностика: читаем регистр статуса 0x814E напрямую.
+    // 0x83 = «данные готовы + 3 точки», 0x80 = «готово, 0 точек», 0x00 = тишина.
+    uint8_t status = 0xFF;
+    if (esp_lcd_panel_io_rx_param(tp_io, 0x814E, &status, 1) == ESP_OK) {
+        ESP_LOGI(TAG, "GT911 status reg 0x814E = 0x%02X", status);
+    }
     ESP_LOGI(TAG, "Тачскрин успешно инициализирован.");
     return true;
+}
+
+bool ST7701_MPI::read_touch(esp_lcd_touch_point_data_t *points, uint8_t max_points, uint8_t *out_count)
+{
+    if (!touch_handle) return false;
+
+    // Строб по INT + чтение буфера координат штатными средствами драйвера
+    esp_lcd_touch_read_data(touch_handle);
+    esp_err_t err = esp_lcd_touch_get_data(touch_handle, points, out_count, max_points);
+    if (err != ESP_OK || !out_count) return false;
+    return *out_count > 0;
 }
 
 void ST7701_MPI::test_fill(){

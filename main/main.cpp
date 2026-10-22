@@ -30,9 +30,16 @@ void touch(ST7701_MPI_FB<16>& tft) {
 
         if (--dbg_divider <= 0) {
             dbg_divider = 1000 / 30;
-            ESP_LOGI("TOUCH_DBG", "cnt=%u x=%u y=%u", (unsigned)touch_cnt,
+            // Читаем регистр статуса GT911 напрямую: после штатного read_data()
+            // (который стробит INT и забирает данные) он должен быть сброшен в 0.
+            // При касании драйвер обязан видеть здесь 0x8X (X = число точек).
+            uint8_t status = 0xFF;
+            esp_err_t st_err = esp_lcd_panel_io_rx_param(tft.tp_io_handle, 0x814E, &status, 1);
+            ESP_LOGI("TOUCH_DBG", "cnt=%u x=%u y=%u reg814E=%s0x%02X", (unsigned)touch_cnt,
                      touch_cnt ? (unsigned)points[0].x : 0,
-                     touch_cnt ? (unsigned)points[0].y : 0);
+                     touch_cnt ? (unsigned)points[0].y : 0,
+                     st_err == ESP_OK ? "" : "ERR ",
+                     status);
         }
         
         bool is_touched = (touch_cnt > 0);

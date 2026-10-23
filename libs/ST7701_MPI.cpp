@@ -237,9 +237,115 @@ bool ST7701_MPI::init_touch(void)
     io_cfg.lcd_cmd_bits        = 16;
     io_cfg.lcd_param_bits      = 8;
     io_cfg.flags.dc_low_on_data = 0;
-    io_cfg.scl_speed_hz        = 400 * 1000; 
+    io_cfg.scl_speed_hz        = 100 * 1000; // ниже для надёжности по длинному FPC 
     
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &io_cfg, &tp_io));
+    tp_io_handle = tp_io;   // сохраняем ДО создания драйвера: нужен для диагностики ниже
+
+    // ========================================================================
+    // Диагностика GT911 «в обход» драйвера (почему 0x814E всегда 0x00):
+    //
+    // В логах было TouchPad_ID:0x00,0x00,0x00 — это признак того, что конфиг
+    // во FLASH чипа пуст/повреждён (или не читается по схеме драйвера). Тогда
+    // чип работает с заводскими настройками, которые могут не совпадать с этой
+    // панелью, и может находиться в режиме прерываний (Config1 bit7=1), при
+    // котором строб INT (output-low -> input) игнорируется и 0x814E не
+    // выставляется. Читаем конфиг из FLASH (0x8047, 200 байт по даташиту GT9xx):
+    //   [0..3] Product_ID ('9','1','1','S'), [5..6] X, [7..8] Y,
+    //   [9] MaxTouch, [196] FreshFlag(0xA0), [197] Config1 (bit7: 1=INT mode,
+    //   0=coordinate polling), [198] StatusCopy, [199] CheckSum.
+    // ========================================================================
+    // ========================================================================
+    // Флаг: был ли конфиг во FLASH повреждён/в режиме прерываний и перезаписан.
+    // Если да — после создания драйвера сделаем программную перезагрузку GT911
+    // (запись 0x00 в 0x804C), чтобы чип применил новый конфиг.
+    bool gt911_cfg_rewritten = false;
+
+    {
+        uint8_t cfg[200] = {};
+        esp_err_t err_rd = esp_lcd_panel_io_rx_param(tp_io, 0x8047, cfg, sizeof(cfg));
+        if (err_rd != ESP_OK) {
+            ESP_LOGE(TAG, "GT911: не удалось прочитать конфиг из FLASH (0x8047): %s",
+                     esp_err_to_name(err_rd));
+        } else {
+            uint16_t x_res = (uint16_t)cfg[5] | ((uint16_t)cfg[6] << 8);
+            uint16_t y_res = (uint16_t)cfg[7] | ((uint16_t)cfg[8] << 8);
+            uint8_t sum = 0;
+            for (int i = 1; i < 199; i++) sum += cfg[i];
+            uint8_t crc_calc = (uint8_t)((~sum) + 1);
+            ESP_LOGI(TAG, "GT911 FLASH cfg: ID='%c%c%c%c' X=%u Y=%u touch_max=%u "
+                          "fresh=0x%02X config1=0x%02X crc_saved=0x%02X crc_calc=0x%02X%s",
+                     cfg[0], cfg[1], cfg[2], cfg[3], x_res, y_res, cfg[9] & 0x0F,
+                     cfg[196], cfg[197], cfg[199], crc_calc,
+                     (memcmp(cfg, "911", 3) == 0) ? "" : "  <-- ID НЕ '911...'!");
+
+            bool cfg_broken = (memcmp(cfg, "911", 3) != 0) ||
+                              (x_res == 0 || x_res > 4096) ||
+                              (y_res == 0 || y_res > 4096) ||
+                              (cfg[196] != 0xA0 && cfg[196] != 0xE0);
+
+            if (cfg_broken) {
+                // Конфиг во FLASH повреждён/пуст. Собираем рабочий конфиг под эту
+                // панель (480x800, до 5 точек, режим опроса координат) и прошиваем
+                // его в FLASH чипа. Остальные поля — безопасные нули/типовые для
+                // GT911 значения (как в типовых конфигах модулей Jingcai).
+                memset(cfg, 0, sizeof(cfg));
+                memcpy(cfg, "911C", 4);                 // Product_ID
+                cfg[4]  = 0x00;                         // Firmware version
+                cfg[5]  = LCD_H_RES & 0xFF;             // X resolution (low)
+                cfg[6]  = LCD_H_RES >> 8;               // X resolution (high)
+                cfg[7]  = LCD_V_RES & 0xFF;             // Y resolution (low)
+                cfg[8]  = LCD_V_RES >> 8;               // Y resolution (high)
+                cfg[9]  = 5;                            // MaxTouchNumber
+                cfg[10] = 0x08; cfg[11] = 0x20;         // Touch/release thresholds
+                cfg[12] = 0x00; cfg[13] = 0x00;         // Low-power report rate / delay
+                cfg[14] = 0x0A; cfg[15] = 0x0A;         // Normal report rate (~10 мс)
+                cfg[16] = 0x05; cfg[17] = 0x00;         // Debounce / filter
+                cfg[18] = 0x40;                         // Large touch area upper limit
+                cfg[19] = 0x30; cfg[20] = 0x03;         // Noise reduction (touch/control)
+                cfg[21] = 0x05;                         // Screen light noise control
+                cfg[22] = 0x00;                         // Temperature compensation
+                cfg[23] = 0x10;                         // Frequency
+                cfg[24] = 0x00; cfg[25] = 0x26;         // P space
+                cfg[26] = 0x00; cfg[27] = 0x26;         // N space
+                cfg[28] = 0x00;                         // Switch sensor block number
+                cfg[29] = 0x00; cfg[30] = 0x00;         // Sensor unit 1/2
+                cfg[31] = 0x00; cfg[32] = 0x00;         // Sensor unit 3/4 numbers
+                cfg[33] = 0x00; cfg[34] = 0x00;         // Sensor unit 3/4
+                cfg[42] = 0x28 | ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS; // IIC addr (0x5D<<1>>...)
+                cfg[196] = 0xA0;                        // FreshFlag = normal
+                cfg[197] = 0x00;                        // Config1: bit7=0 → coordinate polling
+                cfg[198] = 0x00;                        // Status copy
+                uint8_t s = 0;
+                for (int i = 1; i < 199; i++) s += cfg[i];
+                cfg[199] = (uint8_t)((~s) + 1);         // CheckSum
+
+                ESP_LOGW(TAG, "GT911: конфиг во FLASH повреждён — записываем собранный конфиг");
+                esp_err_t wr = esp_lcd_panel_io_tx_param(tp_io, 0x8047, cfg, sizeof(cfg));
+                ESP_LOGI(TAG, "GT911 write cfg: %s", esp_err_to_name(wr));
+                if (wr == ESP_OK) gt911_cfg_rewritten = true;
+
+                // Проверяем, что запись прошла
+                uint8_t rb[4] = {};
+                esp_lcd_panel_io_rx_param(tp_io, 0x8047, rb, 4);
+                ESP_LOGI(TAG, "GT911 ID after write: '%c%c%c%c'", rb[0], rb[1], rb[2], rb[3]);
+            } else if (cfg[197] & 0x80) {
+                // Конфиг цел, но включён режим прерываний: чип не реагирует на
+                // строб INT в read_data() и 0x814E при опросе остаётся 0.
+                // Переводим в режим опроса координат (bit7=0) с пересчётом CRC.
+                ESP_LOGW(TAG, "GT911: Config1 bit7=1 (режим прерываний) — переключаем в polling");
+                cfg[197] &= 0x7F;
+                uint8_t s = 0;
+                for (int i = 1; i < 199; i++) s += cfg[i];
+                cfg[199] = (uint8_t)((~s) + 1);
+                esp_err_t wr = esp_lcd_panel_io_tx_param(tp_io, 0x8047, cfg, sizeof(cfg));
+                ESP_LOGI(TAG, "GT911 write cfg (polling): %s", esp_err_to_name(wr));
+                if (wr == ESP_OK) gt911_cfg_rewritten = true;
+            } else {
+                ESP_LOGI(TAG, "GT911: конфиг в порядке, режим опроса координат активен");
+            }
+        }
+    }
 
     // 5. Конфигурация Touch
     // ВАЖНО: rst_gpio_num = GPIO_NUM_NC — сброс с выбором адреса 0x5D мы уже
@@ -278,14 +384,44 @@ bool ST7701_MPI::init_touch(void)
         return false;
     }
 
-    // Сохраняем IO-ручку, чтобы иметь возможность читать регистры GT911 напрямую
-    tp_io_handle = tp_io;
+    // Если конфиг был перезаписан — чип применит его только после
+    // программной перезагрузки (запись 0x00 в регистр 0x804C).
+    if (gt911_cfg_rewritten) {
+        uint8_t reset_cmd = 0x00;
+        esp_lcd_panel_io_tx_param(tp_io, 0x804C, &reset_cmd, 1); // soft-reset GT911
+        ESP_LOGI(TAG, "GT911: программная перезагрузка после записи конфига");
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
 
-    // Диагностика: читаем регистр статуса 0x814E напрямую.
-    // 0x83 = «данные готовы + 3 точки», 0x80 = «готово, 0 точек», 0x00 = тишина.
+    // Диагностика линии INT + строб в обход драйвера.
+    // В режиме опроса (Config1 bit7=0) GT911 держит INT HIGH между событиями;
+    // импульс «output-low -> input» заставляет чип выставить 0x814E = 0x80|n.
+    int int_lvl_idle = gpio_get_level(TOUCH_INT_GPIO);
+    gpio_set_direction(TOUCH_INT_GPIO, GPIO_MODE_OUTPUT);
+    gpio_set_level(TOUCH_INT_GPIO, 0);
+    vTaskDelay(pdMS_TO_TICKS(1));
+    gpio_config_t int_restore = {};
+    int_restore.pin_bit_mask = BIT64(TOUCH_INT_GPIO);
+    int_restore.mode = GPIO_MODE_INPUT;
+    int_restore.pull_up_en = GPIO_PULLUP_ENABLE;
+    gpio_config(&int_restore);
+    vTaskDelay(pdMS_TO_TICKS(5));
+
     uint8_t status = 0xFF;
-    if (esp_lcd_panel_io_rx_param(tp_io, 0x814E, &status, 1) == ESP_OK) {
-        ESP_LOGI(TAG, "GT911 status reg 0x814E = 0x%02X", status);
+    esp_err_t st_err = esp_lcd_panel_io_rx_param(tp_io, 0x814E, &status, 1);
+    int int_lvl_after = gpio_get_level(TOUCH_INT_GPIO);
+    ESP_LOGI(TAG, "GT911 probe: INT idle=%d after_strobe=%d, 0x814E=%s0x%02X",
+             int_lvl_idle, int_lvl_after, st_err == ESP_OK ? "" : "ERR ", status);
+    if (st_err == ESP_OK && status == 0x00) {
+        ESP_LOGW(TAG, "GT911: 0x814E=0x00. Сейчас коснитесь экрана (5 секунд)...");
+        for (int i = 0; i < 50; i++) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+            uint8_t s2 = 0xFF;
+            if (esp_lcd_panel_io_rx_param(tp_io, 0x814E, &s2, 1) == ESP_OK && s2 != 0x00) {
+                ESP_LOGI(TAG, "GT911: КАСАНИЕ ВИДНО! 0x814E=0x%02X (cnt=%d)", s2, s2 & 0x0F);
+                break;
+            }
+        }
     }
     ESP_LOGI(TAG, "Тачскрин успешно инициализирован.");
     return true;

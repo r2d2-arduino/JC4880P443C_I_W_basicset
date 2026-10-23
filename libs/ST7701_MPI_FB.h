@@ -7,7 +7,7 @@ template <uint8_t BITS_PER_PIXEL>
 class ST7701_MPI_FB : public ST7701_MPI, public GFX_FB<BITS_PER_PIXEL> {
 public:
     ST7701_MPI_FB(Rotation rotation = Rotation::DEGREE_0)
-        : ST7701_MPI(BITS_PER_PIXEL), 
+        : ST7701_MPI(BITS_PER_PIXEL, rotation), 
           GFX_FB<BITS_PER_PIXEL>(LCD_H_RES, LCD_V_RES)
     {
         this->set_rotation(rotation);

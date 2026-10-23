@@ -2,6 +2,7 @@
 #pragma once
 #include <stdlib.h>
 #include <cmath>
+#include "Rotation.h"
 #include "../../fonts/gfx_font.h" 
 
 #ifdef ESP_PLATFORM
@@ -20,12 +21,7 @@ enum class Colors {
     GREY
 };
 
-enum class Rotation {
-    DEGREE_0,
-    DEGREE_90,
-    DEGREE_180,
-    DEGREE_270
-};
+
 
 template <uint8_t BITS_PER_PIXEL>
 class GFX_FB {

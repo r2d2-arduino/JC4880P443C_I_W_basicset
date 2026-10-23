@@ -1,7 +1,7 @@
 #include "ST7701_MPI.h"
 
 
-ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
+ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel, Rotation rotation ){
     ESP_LOGI(TAG, "=== Start ST7701 ===");
 
     // Поддерживаем только 16 / 18 / 24 бит (кратные байтам форматы)
@@ -10,6 +10,7 @@ ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel ){
         bits_per_pixel = 16;
     }
     this->bits_per_pixel = bits_per_pixel;
+    this->rotation = rotation;
 
     this->init();
 }
@@ -203,11 +204,12 @@ bool ST7701_MPI::init_touch(void)
             .interrupt = 0,
         },
         .flags = {
-            .swap_xy = 0,
-            .mirror_x = 0,
-            .mirror_y = 0,
+            .swap_xy  = (rotation == Rotation::DEGREE_90  or rotation == Rotation::DEGREE_270),
+            .mirror_x = (rotation == Rotation::DEGREE_90  or rotation == Rotation::DEGREE_180),
+            .mirror_y = (rotation == Rotation::DEGREE_180 or rotation == Rotation::DEGREE_270),
         },
     };
+
     esp_lcd_panel_io_handle_t tp_io_handle = NULL;
     esp_lcd_panel_io_i2c_config_t tp_io_config = {                                                   
         .dev_addr = ESP_LCD_TOUCH_IO_I2C_GT911_ADDRESS, 
@@ -222,5 +224,6 @@ bool ST7701_MPI::init_touch(void)
     };
     ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &tp_io_config, &tp_io_handle));
     esp_err_t touch_res = esp_lcd_touch_new_i2c_gt911(tp_io_handle, &tp_cfg, &touch_handle);
+
     return (touch_res == ESP_OK);
 }

@@ -11,35 +11,7 @@
 
 #include "test_helper.h"
 
-#include "../fonts/LibreBodoni_Bold_24pt.h"
 
-void touch(ST7701_MPI_FB<16>& tft) {
-    bool has_toush = tft.init_touch();
-    bool was_touched = false;
-    
-    while (has_toush) {
-        esp_lcd_touch_read_data(tft.touch_handle);
-        esp_lcd_touch_point_data_t points[1] = {};
-        uint8_t touch_cnt = 0;
-        esp_lcd_touch_get_data(tft.touch_handle, points, &touch_cnt, 1);
-        
-        bool is_touched = (touch_cnt > 0);
-        char touch_str_buf[256];
-        
-        if (is_touched && !was_touched) {
-            std::snprintf(touch_str_buf, sizeof(touch_str_buf), "X = %d  Y = %d", points[0].x, points[0].y);
-            const char* touch_str = touch_str_buf;
-
-            ESP_LOGI( "TOUCH_DBG", "X=%u Y=%u ", points[0].x, points[0].y );
-            
-            tft.fill_screen(tft.get_color(Colors::BLACK));
-            tft.draw_text(10, 100, touch_str, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_24pt);
-            tft.show();
-        }
-        was_touched = is_touched;
-        vTaskDelay(pdMS_TO_TICKS(30));
-    }
-}
 
 extern "C" void app_main(void) {
     ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
@@ -71,7 +43,7 @@ extern "C" void app_main(void) {
         fs->list_files("/sdcard/jpeg");
         fs->unmount();
     }*/
-    touch(tft);
+    test::touch(tft);
 
 
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");

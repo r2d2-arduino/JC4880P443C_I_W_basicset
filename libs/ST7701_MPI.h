@@ -23,17 +23,11 @@
 #define MIPI_DSI_PHY_PWR_LDO_CHAN       3
 #define MIPI_DSI_PHY_PWR_LDO_VOLTAGE_MV 2500
 
+#define TOUCH_I2C_PORT 1
 #define TOUCH_I2C_SDA   GPIO_NUM_7    // net RTC_DAT/SDA1
 #define TOUCH_I2C_SCL   GPIO_NUM_8    // net RTC_CLK/SCL1
 #define TOUCH_RST_GPIO  GPIO_NUM_22
 #define TOUCH_INT_GPIO  GPIO_NUM_21
-
-// Эксперимент: временно «одолжить» свободный пин под линию INT тачскрина
-// (для проверки гипотезы о неверном/подвешенном GPIO21 на этом модуле).
-// Вернуть GPIO_NUM_NC, чтобы использовать штатный TOUCH_INT_GPIO.
-#ifndef TOUCH_INT_ALT_GPIO
-#define TOUCH_INT_ALT_GPIO GPIO_NUM_NC
-#endif
 
 static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x13}, 5, 0},
@@ -58,7 +52,7 @@ static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     {0xB9, (uint8_t []){0x10, 0x1F}, 2, 0},
     {0xBB, (uint8_t []){0x03}, 1,0},
     {0xBC, (uint8_t []){0x00}, 1,0},
-
+    
     {0xC1, (uint8_t []){0x78}, 1, 0},
     {0xC2, (uint8_t []){0x78}, 1, 0},
     {0xD0, (uint8_t []){0x88}, 1, 0},
@@ -86,7 +80,7 @@ static const st7701_lcd_init_cmd_t lcd_init_cmds[] = {
     //   18 бит -> 0x66 (RGB666, 262K colors)
     //   24 бит -> 0x77 (RGB888, 16M colors)
     {0x11, (uint8_t []){0x00}, 1, 120},
-    {0x29, (uint8_t []){0x00}, 1, 20},
+    {0x29, (uint8_t []){0x00}, 1, 20}, 
 
     /*{0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x12}, 5, 0},
     {0xD1, (uint8_t []){0x81}, 1, 0},
@@ -100,6 +94,7 @@ protected:
     uint8_t bits_per_pixel = 16;
 
     i2c_master_bus_handle_t i2c_bus = nullptr;
+    bool i2c_initialized = false;
 
 public:
     static constexpr const char *TAG = "ST7701_MPI";
@@ -112,14 +107,10 @@ public:
 
     // Размер пикселя в БЭЙТАХ для текущего режима (2 для 16bpp, 3 для 18/24bpp)
     uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
-    esp_lcd_touch_handle_t  touch_handle = NULL;
-    esp_lcd_panel_io_handle_t tp_io_handle = NULL;
-
-
-    void test_fill();
+    esp_lcd_touch_handle_t  touch_handle;
+    
     bool init_touch();
-    // Чтение точек касания (обёртка над read_data/get_data). Возвращает true,
-    // если есть хотя бы одна точка; *out_count заполняется числом точек.
-    bool read_touch(esp_lcd_touch_point_data_t *points, uint8_t max_points, uint8_t *out_count);
-    void touch_selftest(void);
+
+    esp_err_t i2c_init(void);
+    esp_err_t i2c_deinit(void);
 };

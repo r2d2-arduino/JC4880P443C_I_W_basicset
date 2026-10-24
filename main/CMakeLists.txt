@@ -1,6 +1,7 @@
 idf_component_register(
     SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp"
         "../libs/SD_FS.cpp" "../libs/SD_MMC.cpp"
+        "../libs/AudioPlayer.cpp" "../libs/Mp3Decoder.cpp" "../libs/WavDecoder.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
         esp_lcd 
@@ -12,4 +13,5 @@ idf_component_register(
         esp_jpeg
         #SDMMC reqs
         fatfs sdmmc esp_driver_sdmmc esp_driver_gpio
+        esp_codec_dev
 )

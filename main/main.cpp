@@ -5,13 +5,25 @@
 #include "esp_log.h"
 #include "../libs/ST7701_MPI_FB.h"
 #include "../libs/SD_MMC.h"
+#include "../libs/AudioPlayer.h"
 
 //#include "../images/mount480x800_16b.h"
 #include "../images/mount480x800.h"
 
 #include "test_helper.h"
 
+static AudioPlayer player;
+static SD_MMC sd;
 
+void audio_task(void* pvParameters) {
+    player.init();
+    player.setVolume(70);
+    for (auto& f : sd.get_file_list("/sdcard/music", ".mp3")) {
+        std::string path = (f.front() == '/') ? f : std::string("/sdcard/music/") + f;
+        if (player.playMp3File(path.c_str()) != ESP_OK) break;   // блокирует до конца трека
+    }
+    vTaskDelete(nullptr);
+}
 
 extern "C" void app_main(void) {
     ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
@@ -39,14 +51,17 @@ extern "C" void app_main(void) {
     SD_MMC sd_p4(p4_cfg);
 
     SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
+    
     if (fs->mount() == ESP_OK) {
         fs->list_files("/sdcard/jpeg");
         fs->unmount();
     }*/
-    test::touch(tft);
 
-
+    //test::touch(tft);
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
+
+    xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 

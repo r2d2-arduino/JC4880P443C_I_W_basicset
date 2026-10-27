@@ -17,7 +17,7 @@ static SD_MMC sd;
 
 void audio_task(void* pvParameters) {
     player.init();
-    player.setVolume(70);
+    player.setVolume(50);
     for (auto& f : sd.get_file_list("/sdcard/music", ".mp3")) {
         std::string path = (f.front() == '/') ? f : std::string("/sdcard/music/") + f;
         if (player.playMp3File(path.c_str()) != ESP_OK) break;   // блокирует до конца трека
@@ -26,7 +26,7 @@ void audio_task(void* pvParameters) {
 }
 
 extern "C" void app_main(void) {
-    ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
+    /*ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
     //tft.init();
     tft.backlight_set(20);
 
@@ -45,17 +45,17 @@ extern "C" void app_main(void) {
     tft.show();
     //tft.test_fill();
 
-    printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
+    printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);*/
 
-    /*SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
-    SD_MMC sd_p4(p4_cfg);
+    SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
+    SD_MMC sd(p4_cfg);
 
-    SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
+    //SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     
-    if (fs->mount() == ESP_OK) {
-        fs->list_files("/sdcard/jpeg");
-        fs->unmount();
-    }*/
+    if (sd.mount() == ESP_OK) {
+        sd.list_files("/sdcard/music");
+        //sd.unmount();
+    }
 
     //test::touch(tft);
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");

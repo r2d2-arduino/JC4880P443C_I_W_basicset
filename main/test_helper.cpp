@@ -40,8 +40,8 @@ namespace test {
         }
     }
 
-    void touch(ST7701_MPI_FB<16>& tft) {
-        bool has_toush = tft.init_touch();
+    void touch(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle) {
+        bool has_toush = tft.init_touch(i2c_handle);
         bool was_touched = false;
         
         while (has_toush) {

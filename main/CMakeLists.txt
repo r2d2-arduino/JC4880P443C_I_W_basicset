@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp"
+    SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp" "../libs/I2CBus.cpp"
         "../libs/SD_FS.cpp" "../libs/SD_MMC.cpp"
         "../libs/AudioPlayer.cpp" "../libs/Mp3Decoder.cpp" "../libs/WavDecoder.cpp"
     INCLUDE_DIRS "."

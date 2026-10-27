@@ -8,6 +8,7 @@
 #include "esp_codec_dev_defaults.h"
 #include "es8311_codec.h"
 #include "AudioDecoder.h"
+#include "I2CBus.h"
 
 // Файл -> декодер (WAV/MP3, PCM16 stereo) -> esp_codec_dev(I2S) -> ES8311 -> NS4150
 class AudioPlayer {
@@ -19,7 +20,7 @@ public:
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
 
-    esp_err_t init();
+    esp_err_t init(I2CBus& bus);
     esp_err_t playFile(const char* filepath);
     esp_err_t playWavFile(const char* filepath);
     esp_err_t playMp3File(const char* filepath);
@@ -42,6 +43,7 @@ private:
     esp_err_t playDecoder(AudioDecoder& dec, const char* filepath);
 
     i2c_master_bus_handle_t     i2c_bus_ = nullptr;
+    i2c_port_t i2c_port_ = I2C_NUM_0;
     const audio_codec_ctrl_if_t *i2c_if_ = nullptr;
     const audio_codec_if_t      *codec_if_ = nullptr;
     const audio_codec_data_if_t *data_if_ = nullptr;

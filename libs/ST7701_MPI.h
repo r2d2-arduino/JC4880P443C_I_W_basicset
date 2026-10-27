@@ -15,6 +15,7 @@
 #include "driver/i2c_master.h"
 #include "esp_lcd_touch_gt911.h"
 #include "Rotation.h"
+#include "I2CBus.h"
 
 #define LCD_BACKLIGHT_GPIO  GPIO_NUM_23
 #define LCD_RST_GPIO        GPIO_NUM_5
@@ -101,7 +102,7 @@ protected:
 public:
     static constexpr const char *TAG = "ST7701_MPI";
 
-    ST7701_MPI( uint8_t bits_per_pixel = 16, Rotation rotation = Rotation::DEGREE_0);
+    ST7701_MPI( uint8_t bits_per_pixel = 16, Rotation rot = Rotation::DEGREE_0);
 
     void backlight_init(void);
     void backlight_set(int percent);
@@ -111,8 +112,5 @@ public:
     uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
     esp_lcd_touch_handle_t  touch_handle;
     
-    bool init_touch();
-
-    esp_err_t i2c_init(void);
-    esp_err_t i2c_deinit(void);
+    bool init_touch(i2c_master_bus_handle_t i2c_handle); 
 };

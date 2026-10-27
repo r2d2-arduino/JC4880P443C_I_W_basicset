@@ -10,8 +10,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-
-
 static const char* TAG = "AudioPlayer";
 
 /* Пины JC4880P443C — порядок сверен с BSP демо */
@@ -21,15 +19,10 @@ static const char* TAG = "AudioPlayer";
 #define AUDIO_DOUT_IO   GPIO_NUM_9
 #define AUDIO_DIN_IO    GPIO_NUM_48
 #define AUDIO_PA_IO     GPIO_NUM_11
-#define AUDIO_I2C_PORT  I2C_NUM_0
-#define AUDIO_I2C_SDA   GPIO_NUM_7
-#define AUDIO_I2C_SCL   GPIO_NUM_8
-#define ES8311_ADDR     0x18
+#define ES8311_ADDR     0x18 
 
 static constexpr size_t BUF_FRAMES = 2048;
 
-/* ---------- I2C-адаптер (проверен: probe OK). Нативный i2c-ctrl в вашей
-   версии esp_codec_dev неработоспособен — не используем. ---------- */
 namespace {
 struct I2cCtrlIf {
     audio_codec_ctrl_if_t base;
@@ -69,37 +62,33 @@ const audio_codec_ctrl_if_t *new_i2c_ctrl_if(i2c_master_bus_handle_t bus, uint16
 }
 } // namespace
 
+esp_err_t AudioPlayer::initI2C() {
+    i2c_if_ = new_i2c_ctrl_if(i2c_bus_, ES8311_ADDR);      // handle берём из I2CBus — шина остаётся общей
+    if (!i2c_if_) { ESP_LOGE(TAG, "ctrl_if failed"); return ESP_FAIL; }
+    return ESP_OK;
+}
+
 AudioPlayer::~AudioPlayer() {
     if (dev_) { esp_codec_dev_close(dev_); dev_ = nullptr; }
     if (codec_if_) codec_if_->enable(codec_if_, false);      // PA -> 0
     if (tx_) { i2s_channel_disable(tx_); i2s_del_channel(tx_); tx_ = nullptr; }
     if (rx_) { i2s_channel_disable(rx_); i2s_del_channel(rx_); rx_ = nullptr; }
-    // i2c_bus_ не удаляем: позже сюда же сядет тач
 }
 
-esp_err_t AudioPlayer::init() {
+esp_err_t AudioPlayer::init(I2CBus& bus) {
     if (dev_) return ESP_OK;
-    ESP_RETURN_ON_ERROR(initI2C(), TAG, "i2c");
-    ESP_RETURN_ON_ERROR(initI2S(44100), TAG, "i2s");          // MCLK жив ДО инициализации кодека
+    if (!bus.ready()) { ESP_LOGE(TAG, "I2C bus not ready"); return ESP_ERR_INVALID_STATE; }
+    i2c_bus_  = bus.handle();
+    i2c_port_ = bus.port();
+
+    ESP_LOGW(TAG, "probe before ctrl: %d", (int)i2c_master_probe(i2c_bus_, ES8311_ADDR, 50));
+    ESP_RETURN_ON_ERROR(initI2C(), TAG, "i2c ctrl");
+    ESP_RETURN_ON_ERROR(initI2S(44100), TAG, "i2s");
+    ESP_LOGW(TAG, "probe after i2s : %d", (int)i2c_master_probe(i2c_bus_, ES8311_ADDR, 50));
     ESP_RETURN_ON_ERROR(initCodecDev(44100), TAG, "codec dev");
     setVolume(volume_pct_.load());
     ESP_LOGI(TAG, "init OK");
     return ESP_OK;
-}
-
-esp_err_t AudioPlayer::initI2C() {
-    static bool bus_created = false;
-    if (!bus_created) {
-        i2c_master_bus_config_t b = {};
-        b.i2c_port = AUDIO_I2C_PORT;
-        b.sda_io_num = AUDIO_I2C_SDA;
-        b.scl_io_num = AUDIO_I2C_SCL;
-        b.clk_source = I2C_CLK_SRC_DEFAULT;
-        ESP_RETURN_ON_ERROR(i2c_new_master_bus(&b, &i2c_bus_), TAG, "i2c bus");
-        bus_created = true;
-    }
-    i2c_if_ = new_i2c_ctrl_if(i2c_bus_, ES8311_ADDR);
-    return i2c_if_ ? ESP_OK : ESP_FAIL;
 }
 
 /* Full-duplex I2S: tx -> кодек, rx <- кодек (GPIO48). Как в демо. */

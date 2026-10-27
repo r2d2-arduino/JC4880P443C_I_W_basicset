@@ -9,5 +9,5 @@
 namespace test {
     void text(ST7701_MPI_FB<16>& tft);
     void draw(ST7701_MPI_FB<16>& tft);
-    void touch(ST7701_MPI_FB<16>& tft);
+    void touch(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle);
 }

@@ -1,7 +1,7 @@
 #include "ST7701_MPI.h"
 
 
-ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel, Rotation rotation ){
+ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel, Rotation rot ){
     ESP_LOGI(TAG, "=== Start ST7701 ===");
 
     // Поддерживаем только 16 / 18 / 24 бит (кратные байтам форматы)
@@ -10,7 +10,7 @@ ST7701_MPI::ST7701_MPI( uint8_t bits_per_pixel, Rotation rotation ){
         bits_per_pixel = 16;
     }
     this->bits_per_pixel = bits_per_pixel;
-    this->rotation = rotation;
+    this->rotation = rot;
 
     this->init();
 }
@@ -159,40 +159,8 @@ void ST7701_MPI::init(){
     backlight_set(100);
 }
 
-esp_err_t ST7701_MPI::i2c_init(void)
+bool ST7701_MPI::init_touch(i2c_master_bus_handle_t i2c_handle)
 {
-    //I2C was initialized before 
-    if (i2c_initialized) {
-        return ESP_OK;
-    }
-
-    i2c_master_bus_config_t i2c_bus_conf = {
-        .i2c_port = TOUCH_I2C_PORT,
-        .sda_io_num = TOUCH_I2C_SDA,
-        .scl_io_num = TOUCH_I2C_SCL,
-        .clk_source = I2C_CLK_SRC_DEFAULT,
-    };
-    ESP_ERROR_CHECK(i2c_new_master_bus(&i2c_bus_conf, &i2c_bus));
-
-    i2c_initialized = true;
-
-    return ESP_OK;
-}
-
-esp_err_t ST7701_MPI::i2c_deinit(void)
-{
-    if (i2c_initialized && i2c_bus) {
-        ESP_ERROR_CHECK(i2c_del_master_bus(i2c_bus));
-        i2c_initialized = false;
-    }
-    return ESP_OK;
-}
-
-bool ST7701_MPI::init_touch(void)
-{
-    // Initilize I2C
-    ESP_ERROR_CHECK(i2c_init());
-
     // Initialize touch
     const esp_lcd_touch_config_t tp_cfg = {
         .x_max = LCD_H_RES,
@@ -222,7 +190,7 @@ bool ST7701_MPI::init_touch(void)
         },
         .scl_speed_hz = 400000,
     };
-    ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(i2c_bus, &tp_io_config, &tp_io_handle));
+    ESP_ERROR_CHECK( esp_lcd_new_panel_io_i2c(i2c_handle, &tp_io_config, &tp_io_handle) );
     esp_err_t touch_res = esp_lcd_touch_new_i2c_gt911(tp_io_handle, &tp_cfg, &touch_handle);
 
     return (touch_res == ESP_OK);

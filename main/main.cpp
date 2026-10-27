@@ -9,15 +9,17 @@
 
 //#include "../images/mount480x800_16b.h"
 #include "../images/mount480x800.h"
-
+#include "../libs/I2CBus.h"
 #include "test_helper.h"
 
+
+static I2CBus main_i2c_bus; 
 static AudioPlayer player;
 static SD_MMC sd;
 
 void audio_task(void* pvParameters) {
-    player.init();
-    player.setVolume(50);
+    player.init(main_i2c_bus);
+    player.setVolume(30);
     for (auto& f : sd.get_file_list("/sdcard/music", ".mp3")) {
         std::string path = (f.front() == '/') ? f : std::string("/sdcard/music/") + f;
         if (player.playMp3File(path.c_str()) != ESP_OK) break;   // блокирует до конца трека
@@ -26,7 +28,11 @@ void audio_task(void* pvParameters) {
 }
 
 extern "C" void app_main(void) {
-    /*ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
+    I2CBus::Config i2c_cfg;                 // port0 / SDA7 / SCL8 / pullups
+    if (main_i2c_bus.init(i2c_cfg) != ESP_OK) ESP_LOGE("MAIN", "I2C bus init failed");
+    main_i2c_bus.scan(); 
+
+    ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
     //tft.init();
     tft.backlight_set(20);
 
@@ -43,9 +49,10 @@ extern "C" void app_main(void) {
     float elapsed_ms = elapsed_us / 1000.0f;
 
     tft.show();
-    //tft.test_fill();
 
-    printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);*/
+    printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
+
+
 
     SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
     SD_MMC sd(p4_cfg);
@@ -57,10 +64,12 @@ extern "C" void app_main(void) {
         //sd.unmount();
     }
 
-    //test::touch(tft);
+    xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+    
+    test::touch(tft, main_i2c_bus.handle());
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
 
-    xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+    
 
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }

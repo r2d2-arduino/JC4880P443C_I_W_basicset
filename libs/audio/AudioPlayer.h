@@ -1,4 +1,5 @@
 #pragma once
+
 #include <atomic>
 #include <cstdint>
 #include "esp_err.h"
@@ -8,7 +9,7 @@
 #include "esp_codec_dev_defaults.h"
 #include "es8311_codec.h"
 #include "AudioDecoder.h"
-#include "I2CBus.h"
+#include "../I2CBus.h"
 
 // Файл -> декодер (WAV/MP3, PCM16 stereo) -> esp_codec_dev(I2S) -> ES8311 -> NS4150
 class AudioPlayer {

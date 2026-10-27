@@ -4,8 +4,8 @@
 #include "driver/ledc.h"
 #include "esp_log.h"
 #include "../libs/ST7701_MPI_FB.h"
-#include "../libs/SD_MMC.h"
-#include "../libs/AudioPlayer.h"
+#include "../libs/sdcard/SD_MMC.h"
+#include "../libs/audio/AudioPlayer.h"
 
 //#include "../images/mount480x800_16b.h"
 #include "../images/mount480x800.h"
@@ -65,7 +65,7 @@ extern "C" void app_main(void) {
     }
 
     xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
-    
+
     test::touch(tft, main_i2c_bus.handle());
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
 

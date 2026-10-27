@@ -1,6 +1,7 @@
 #include "AudioPlayer.h"
 #include "WavDecoder.h"
 #include "Mp3Decoder.h"
+#include "I2cCodecCtrl.h"
 
 #include <cstring>
 #include <strings.h>
@@ -23,47 +24,8 @@ static const char* TAG = "AudioPlayer";
 
 static constexpr size_t BUF_FRAMES = 2048;
 
-namespace {
-struct I2cCtrlIf {
-    audio_codec_ctrl_if_t base;
-    i2c_master_dev_handle_t dev;
-    bool opened;
-};
-int i2c_open(const audio_codec_ctrl_if_t *h, void *, int) { ((I2cCtrlIf*)h)->opened = true; return 0; }
-bool i2c_is_open(const audio_codec_ctrl_if_t *h) { return ((I2cCtrlIf*)h)->opened; }
-int i2c_close(const audio_codec_ctrl_if_t *h) { ((I2cCtrlIf*)h)->opened = false; return 0; }
-int i2c_read_reg(const audio_codec_ctrl_if_t *h, int reg, int reg_len, void *data, int data_len) {
-    auto *c = (I2cCtrlIf*)h;
-    if (!c->dev || reg_len <= 0 || reg_len > 4) return -1;
-    uint8_t rb[4];
-    for (int i = 0; i < reg_len; i++) rb[i] = (uint8_t)(reg >> (8 * (reg_len - 1 - i)));
-    return i2c_master_transmit_receive(c->dev, rb, reg_len, (uint8_t*)data, data_len, 100) == ESP_OK ? 0 : -1;
-}
-int i2c_write_reg(const audio_codec_ctrl_if_t *h, int reg, int reg_len, void *data, int data_len) {
-    auto *c = (I2cCtrlIf*)h;
-    if (!c->dev || reg_len <= 0 || reg_len + data_len > 8) return -1;
-    uint8_t buf[8];
-    for (int i = 0; i < reg_len; i++) buf[i] = (uint8_t)(reg >> (8 * (reg_len - 1 - i)));
-    memcpy(&buf[reg_len], data, data_len);
-    return i2c_master_transmit(c->dev, buf, reg_len + data_len, 100) == ESP_OK ? 0 : -1;
-}
-const audio_codec_ctrl_if_t *new_i2c_ctrl_if(i2c_master_bus_handle_t bus, uint16_t addr) {
-    auto *c = (I2cCtrlIf*)calloc(1, sizeof(I2cCtrlIf));
-    if (!c) return nullptr;
-    i2c_device_config_t d = {};
-    d.dev_addr_length = I2C_ADDR_BIT_LEN_7;
-    d.device_address  = addr;
-    d.scl_speed_hz    = 100 * 1000;
-    if (i2c_master_bus_add_device(bus, &d, &c->dev) != ESP_OK) { free(c); return nullptr; }
-    c->base.open = i2c_open; c->base.is_open = i2c_is_open;
-    c->base.read_reg = i2c_read_reg; c->base.write_reg = i2c_write_reg; c->base.close = i2c_close;
-    c->opened = true;
-    return &c->base;
-}
-} // namespace
-
 esp_err_t AudioPlayer::initI2C() {
-    i2c_if_ = new_i2c_ctrl_if(i2c_bus_, ES8311_ADDR);      // handle берём из I2CBus — шина остаётся общей
+    i2c_if_ = i2c_codec_ctrl_new(i2c_bus_, ES8311_ADDR);      // handle берём из I2CBus — шина остаётся общей
     if (!i2c_if_) { ESP_LOGE(TAG, "ctrl_if failed"); return ESP_FAIL; }
     return ESP_OK;
 }

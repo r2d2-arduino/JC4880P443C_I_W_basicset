@@ -1,7 +1,7 @@
 idf_component_register(
     SRCS "main.cpp" "test_helper.cpp" "../libs/ST7701_MPI.cpp" "../libs/I2CBus.cpp"
         "../libs/sdcard/SD_FS.cpp" "../libs/sdcard/SD_MMC.cpp"
-        "../libs/audio/AudioPlayer.cpp" "../libs/audio/Mp3Decoder.cpp" "../libs/audio/WavDecoder.cpp"
+        "../libs/audio/AudioPlayer.cpp" "../libs/audio/Mp3Decoder.cpp" "../libs/audio/WavDecoder.cpp" "../libs/audio/I2cCodecCtrl.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
         esp_lcd 

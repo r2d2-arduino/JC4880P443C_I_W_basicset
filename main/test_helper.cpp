@@ -9,9 +9,10 @@
 #include "../fonts/LibreBodoni_Bold_40pt.h"
 
 // Если esp_lcd_touch используется внутри test_touch, убедитесь, что он подключен:
-#include "../libs/jpeg_helper.h"
+#include "../libs/jpeg_helper_p4.h"
 
 namespace test {
+    #define MAX_FILE_SIZE (512 * 1024 * 2)
 
     void text(ST7701_MPI_FB<16>& tft) {
         const char* text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
@@ -68,51 +69,32 @@ namespace test {
         }
     }
 
-    void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd){
+    void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
         if (!init_jpeg_display()) {
-            ESP_LOGE("MAIN", "Критическая ошибка: не удалось выделить буферы для JPEG");
+            ESP_LOGE("MAIN", "Не удалось инициализировать JPEG-декодер");
             return;
         }
 
         std::vector<std::string> jpg_files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
-        ESP_LOGI("MAIN", "Найдено %u JPEG-файлов", (unsigned)jpg_files.size());
-
-        if (jpg_files.empty()) {
-            ESP_LOGW("MAIN", "Нет JPG-файлов в /sdcard/jpeg");
-            return;
-        }
-
-        // 5. Выделяем ОДИН буфер для чтения JPEG-файлов (переиспользуем для всех картинок)
-        uint8_t *jpeg_file_buffer = (uint8_t *)heap_caps_malloc(
-            MAX_JPEG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!jpeg_file_buffer) {
-            ESP_LOGE("MAIN", "Не удалось выделить буфер для чтения файлов");
-            return;
-        }
-
-        // 6. Слайд-шоу: показываем все картинки по очереди
+        
+        uint8_t *jpeg_file_buffer = (uint8_t*)heap_caps_malloc(
+            MAX_FILE_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        
         for (const auto& filepath : jpg_files) {
-            ESP_LOGI("MAIN", "=== Показываю: %s ===", filepath.c_str());
-
-            // Читаем файл в буфер
             size_t file_size = 0;
-            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_JPEG_SIZE, file_size)) {
-                ESP_LOGE("MAIN", "Не удалось прочитать: %s", filepath.c_str());
+            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_FILE_SIZE, file_size)) {
                 continue;
             }
 
-            // Декодируем и показываем
-            uint64_t start_time = esp_timer_get_time();
+            uint64_t start = esp_timer_get_time();
             show_jpeg_data(jpeg_file_buffer, file_size, tft);
-            uint64_t elapsed_us = esp_timer_get_time() - start_time;
-
-            ESP_LOGI("MAIN", "Общее время (чтение + показ): %.1f ms", elapsed_us / 1000.0f);
-
-            // Пауза между картинками
+            uint64_t elapsed = esp_timer_get_time() - start;
+            
+            ESP_LOGI("MAIN", "Время: %.1f мс", elapsed / 1000.0f);
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
 
-        // Освобождаем буфер
         heap_caps_free(jpeg_file_buffer);
+        deinit_jpeg_display();
     }
 }

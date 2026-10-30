@@ -17,7 +17,7 @@ public:
         gpio_num_t d2  = GPIO_NUM_41;
         gpio_num_t d3  = GPIO_NUM_42;
         uint8_t  width = 4;              // 4-bit SDIO; для отладки можно 1
-        uint32_t max_freq_khz = 40000;   // для отладки можно 20000 или 400
+        uint32_t max_freq_khz = 40 * 1000;   // для отладки можно 20000 или 400
         int      pwr_gpio     = 45;      // GPIO ключа питания карты (AO3401); -1 = ключа нет
         uint8_t  pwr_on_level = 0;       // high-side PMOS: 0 = питание включено
         bool     internal_pullups = false;

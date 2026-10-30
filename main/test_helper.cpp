@@ -67,4 +67,52 @@ namespace test {
             vTaskDelay(pdMS_TO_TICKS(30));
         }
     }
+
+    void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd){
+        if (!init_jpeg_display()) {
+            ESP_LOGE("MAIN", "Критическая ошибка: не удалось выделить буферы для JPEG");
+            return;
+        }
+
+        std::vector<std::string> jpg_files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
+        ESP_LOGI("MAIN", "Найдено %u JPEG-файлов", (unsigned)jpg_files.size());
+
+        if (jpg_files.empty()) {
+            ESP_LOGW("MAIN", "Нет JPG-файлов в /sdcard/jpeg");
+            return;
+        }
+
+        // 5. Выделяем ОДИН буфер для чтения JPEG-файлов (переиспользуем для всех картинок)
+        uint8_t *jpeg_file_buffer = (uint8_t *)heap_caps_malloc(
+            MAX_JPEG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        if (!jpeg_file_buffer) {
+            ESP_LOGE("MAIN", "Не удалось выделить буфер для чтения файлов");
+            return;
+        }
+
+        // 6. Слайд-шоу: показываем все картинки по очереди
+        for (const auto& filepath : jpg_files) {
+            ESP_LOGI("MAIN", "=== Показываю: %s ===", filepath.c_str());
+
+            // Читаем файл в буфер
+            size_t file_size = 0;
+            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_JPEG_SIZE, file_size)) {
+                ESP_LOGE("MAIN", "Не удалось прочитать: %s", filepath.c_str());
+                continue;
+            }
+
+            // Декодируем и показываем
+            uint64_t start_time = esp_timer_get_time();
+            show_jpeg_data(jpeg_file_buffer, file_size, tft);
+            uint64_t elapsed_us = esp_timer_get_time() - start_time;
+
+            ESP_LOGI("MAIN", "Общее время (чтение + показ): %.1f ms", elapsed_us / 1000.0f);
+
+            // Пауза между картинками
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
+
+        // Освобождаем буфер
+        heap_caps_free(jpeg_file_buffer);
+    }
 }

@@ -6,7 +6,7 @@
 #include "jpeg_decoder.h"
 #include "ST7701_MPI_FB.h"
 
-#define MAX_JPEG_SIZE (480 * 480 * 2)   // с запасом на landscape 480x320
+#define MAX_JPEG_SIZE (512 * 1024 * 2)
 
 static uint8_t *decoded_img_buffer = nullptr;
 
@@ -54,11 +54,14 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
 
     cfg.indata = (uint8_t*)jpeg_data;
     cfg.indata_size = (uint32_t)jpeg_size;
-    cfg.outbuf = decoded_img_buffer;
-    cfg.outbuf_size = MAX_JPEG_SIZE;
+    //cfg.outbuf = decoded_img_buffer;
+    //cfg.outbuf_size = MAX_JPEG_SIZE;
+    cfg.outbuf = (uint8_t*)tft.get_framebuffer();
+    cfg.outbuf_size = tft.phys_width * tft.phys_height * 2;
+
     cfg.out_format = JPEG_IMAGE_FORMAT_RGB565;
     cfg.out_scale = JPEG_IMAGE_SCALE_0;
-    cfg.flags.swap_color_bytes = 1;
+    cfg.flags.swap_color_bytes = 0;
     cfg.advanced.working_buffer = NULL;
     cfg.advanced.working_buffer_size = 0;
 
@@ -66,11 +69,10 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
     if (ret != ESP_OK) {
         ESP_LOGE("JPEG", "Ошибка декодирования кадра: %d (0x%x)", ret, ret);
         return false;
-    }
-
+    } 
     //ESP_LOGI("JPEG", "Кадр декодирован: %dx%d", img.width, img.height);
 
-    uint16_t fb_w = tft.phys_width;
+    /*uint16_t fb_w = tft.phys_width;
     uint16_t fb_h = tft.phys_height;
     uint16_t *fb = (uint16_t *)tft.get_framebuffer();
 
@@ -84,7 +86,7 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
         size_t copy_size = img.output_len;
         if (copy_size > MAX_JPEG_SIZE) copy_size = MAX_JPEG_SIZE;
         memcpy(fb, decoded_img_buffer, copy_size);
-    }
+    }*/
 
     tft.show();
     return true;

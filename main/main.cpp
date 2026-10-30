@@ -17,6 +17,7 @@ static I2CBus main_i2c_bus;
 static AudioPlayer player;
 static SD_MMC sd;
 
+
 void audio_task(void* pvParameters) {
     player.init(main_i2c_bus);
     player.setVolume(30);
@@ -42,7 +43,7 @@ extern "C" void app_main(void) {
 
     
     //test::text(tft);
-    test::draw(tft);
+    //test::draw(tft);
     //tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
@@ -52,21 +53,21 @@ extern "C" void app_main(void) {
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
-
-
     SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
     SD_MMC sd(p4_cfg);
 
     //SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     
     if (sd.mount() == ESP_OK) {
-        sd.list_files("/sdcard/music");
+        sd.list_files("/sdcard/jpeg");
         //sd.unmount();
     }
 
-    xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+    test::gallery(tft, sd);
 
-    test::touch(tft, main_i2c_bus.handle());
+    //xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+
+    //test::touch(tft, main_i2c_bus.handle());
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
 
     
@@ -75,13 +76,8 @@ extern "C" void app_main(void) {
 }
 
 // *** P4 FB 16 800x480 *** //
-// show  0.7
-// text 13.6
-// draw 15.8
-// imag 25.0
-
-// *** P4 FB 18 800x480 *** //
-// show 
-// text 
-// draw 
-// imag 45.0
+// show   0.7
+// text  13.6
+// draw  15.8
+// imag  25.0
+// jpeg 340.4

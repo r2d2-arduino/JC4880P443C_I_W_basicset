@@ -9,7 +9,10 @@
 #include "../fonts/LibreBodoni_Bold_40pt.h"
 
 // Если esp_lcd_touch используется внутри test_touch, убедитесь, что он подключен:
-#include "../libs/jpeg_helper_p4.h"
+#include "../libs/JPEG_P4.h"
+
+
+
 
 namespace test {
 
@@ -69,31 +72,30 @@ namespace test {
     }
 
     void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
-        if (!init_jpeg_display(tft)) {
-            ESP_LOGE("MAIN", "Не удалось инициализировать JPEG-декодер");
+        JPEG_P4 jpeg(tft);
+        
+        if (!jpeg.init()) {
+            ESP_LOGE("MAIN", "JPEG init failed");
             return;
         }
 
-        std::vector<std::string> jpg_files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
-        
-        uint8_t *jpeg_file_buffer = (uint8_t*)heap_caps_malloc(
-            MAX_JPEG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        
-        for (const auto& filepath : jpg_files) {
-            size_t file_size = 0;
-            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_JPEG_SIZE, file_size)) {
+        auto files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
+
+        const size_t MAX_FILE_SIZE = 1024 * 1024;
+        uint8_t* fileBuf = (uint8_t*)heap_caps_malloc(
+            MAX_FILE_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
+        for (const auto& path : files) {
+            size_t fileSize = 0;
+            if (!sd.read_bin(path.c_str(), fileBuf, MAX_FILE_SIZE, fileSize)) {
                 continue;
             }
-
-            uint64_t start = esp_timer_get_time();
-            show_jpeg_data(jpeg_file_buffer, file_size, tft);
-            uint64_t elapsed = esp_timer_get_time() - start;
-            
-            ESP_LOGI("MAIN", "Время: %.1f мс", elapsed / 1000.0f);
+            uint64_t t0 = esp_timer_get_time();
+            jpeg.showJpegData(fileBuf, fileSize);   // без tft!
+            ESP_LOGI("MAIN", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
 
-        heap_caps_free(jpeg_file_buffer);
-        deinit_jpeg_display();
+        heap_caps_free(fileBuf);
     }
 }

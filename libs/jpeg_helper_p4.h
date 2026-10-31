@@ -12,13 +12,15 @@ static const char* TAG = "JPEG_HW";
 
 // Статические буферы и хэндл
 static jpeg_decoder_handle_t g_decoder_handle = nullptr;
-static uint8_t* g_decoded_buffer = nullptr;
-static size_t g_decoded_buffer_size = 0;
+static uint8_t* g_persistent_decode_buffer = nullptr;
+static size_t   g_persistent_buffer_size = 0;
+static uint16_t* g_rotate_buffer = nullptr;
 
+#define MAX_JPEG_SIZE (512 * 1024 * 2)
 /**
  * @brief Инициализация аппаратного JPEG-декодера
  */
-bool init_jpeg_display() {
+bool init_jpeg_display(ST7701_MPI_FB<16>& tft) {
     if (g_decoder_handle) {
         ESP_LOGW(TAG, "JPEG-декодер уже инициализирован");
         return true;
@@ -35,6 +37,24 @@ bool init_jpeg_display() {
         return false;
     }
 
+    jpeg_decode_memory_alloc_cfg_t mem_cfg = {
+        .buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER,
+    };
+    g_persistent_decode_buffer = (uint8_t*)jpeg_alloc_decoder_mem(
+        MAX_JPEG_SIZE, &mem_cfg, &g_persistent_buffer_size);
+    
+    if (!g_persistent_decode_buffer) {
+        ESP_LOGE(TAG, "Не удалось выделить постоянный буфер");
+        return false;
+    }
+
+    
+    uint16_t fb_w = tft.phys_width;   // 480
+    uint16_t fb_h = tft.phys_height;  // 800
+    g_rotate_buffer = (uint16_t*)heap_caps_aligned_alloc(
+        16, fb_w * fb_h * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+
+
     ESP_LOGI(TAG, "Аппаратный JPEG-декодер инициализирован");
     return true;
 }
@@ -43,14 +63,18 @@ bool init_jpeg_display() {
  * @brief Освобождение ресурсов декодера
  */
 void deinit_jpeg_display() {
-    if (g_decoded_buffer) {
-        heap_caps_free(g_decoded_buffer);
-        g_decoded_buffer = nullptr;
-        g_decoded_buffer_size = 0;
+    if (g_persistent_decode_buffer) {
+        heap_caps_free(g_persistent_decode_buffer);
+        g_persistent_decode_buffer = nullptr;
+        g_persistent_buffer_size = 0;
     }
     if (g_decoder_handle) {
         jpeg_del_decoder_engine(g_decoder_handle);
         g_decoder_handle = nullptr;
+    }
+    if (g_rotate_buffer) {
+        heap_caps_free(g_rotate_buffer);
+        g_rotate_buffer = nullptr;
     }
 }
 
@@ -147,7 +171,7 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
     }
 
     uint16_t fb_w = tft.phys_width;   // 480
-    uint16_t fb_h = tft.phys_height;  // 480
+    uint16_t fb_h = tft.phys_height;  // 800
 
     // 2. Определяем, нужен ли поворот
     bool need_rotate = force_rotate || 
@@ -169,11 +193,23 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
     size_t required_size = padded_w * padded_h * 2;  // RGB565 = 2 байта на пиксель
 
     // 4. Выделяем DMA-совместимый буфер
-    size_t actual_size = 0;
-    uint8_t* decode_buffer = allocate_output_buffer(required_size, &actual_size);
+    //size_t actual_size = 0;
+    //uint8_t* decode_buffer = allocate_output_buffer(required_size, &actual_size);
+
+    uint8_t* decode_buffer = g_persistent_decode_buffer;
+    size_t actual_size = g_persistent_buffer_size;
+
     if (!decode_buffer) {
         return false;
     }
+
+    // ЗАЩИТА: не переполняем персистентный буфер
+    if (required_size > actual_size) {
+        ESP_LOGE(TAG, "Изображение слишком большое: нужно %u байт, буфер %u байт",
+                 (unsigned)required_size, (unsigned)actual_size);
+        return false;
+    }
+
 
     // 5. Настраиваем декодирование
     jpeg_decode_cfg_t decode_cfg = {
@@ -214,8 +250,8 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
         
     } else if (need_rotate) {
         // Поворот на 90°
-        uint16_t* temp_buffer = (uint16_t*)heap_caps_malloc(
-            fb_w * fb_h * sizeof(uint16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+        uint16_t* temp_buffer = g_rotate_buffer;
+
         if (temp_buffer) {
             rotate_rgb565_90_cw((uint16_t*)decode_buffer, 
                                header_info.width, header_info.height,
@@ -233,7 +269,6 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
                     memcpy(dst_row, src_row + offset_x, copy_w * sizeof(uint16_t));
                 }
             }
-            heap_caps_free(temp_buffer);
         }
         
     } else if (header_info.width != fb_w || header_info.height != fb_h) {
@@ -267,9 +302,6 @@ static bool decode_and_show_frame(const uint8_t* jpeg_data, size_t jpeg_size,
 
     // 10. Сбрасываем кэш CPU в RAM для MIPI-DSI
     esp_cache_msync(fb, fb_w * fb_h * sizeof(uint16_t), ESP_CACHE_MSYNC_FLAG_DIR_C2M);
-
-    // 11. Освобождаем временный буфер декодирования
-    heap_caps_free(decode_buffer);
 
     // 12. Показываем на экране
     tft.show();

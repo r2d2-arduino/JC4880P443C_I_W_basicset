@@ -12,7 +12,6 @@
 #include "../libs/jpeg_helper_p4.h"
 
 namespace test {
-    #define MAX_FILE_SIZE (512 * 1024 * 2)
 
     void text(ST7701_MPI_FB<16>& tft) {
         const char* text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
@@ -70,7 +69,7 @@ namespace test {
     }
 
     void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
-        if (!init_jpeg_display()) {
+        if (!init_jpeg_display(tft)) {
             ESP_LOGE("MAIN", "Не удалось инициализировать JPEG-декодер");
             return;
         }
@@ -78,11 +77,11 @@ namespace test {
         std::vector<std::string> jpg_files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
         
         uint8_t *jpeg_file_buffer = (uint8_t*)heap_caps_malloc(
-            MAX_FILE_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            MAX_JPEG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
         
         for (const auto& filepath : jpg_files) {
             size_t file_size = 0;
-            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_FILE_SIZE, file_size)) {
+            if (!sd.read_bin(filepath.c_str(), jpeg_file_buffer, MAX_JPEG_SIZE, file_size)) {
                 continue;
             }
 

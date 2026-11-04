@@ -6,6 +6,7 @@
 #include "driver/jpeg_decode.h"
 #include "ST7701_MPI_FB.h"
 
+#define JPEG_P4_LOG 1
 /**
  * JPEG_P4 — аппаратный JPEG-декодер для ESP32-P4, привязанный к конкретному
  * дисплею. Дисплей передаётся ОДИН раз в конструкторе; все методы работают
@@ -56,6 +57,20 @@ public:
     size_t playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
                          uint8_t fps = 10, size_t maxFrames = 0,
                          bool loop = false, bool forceRotate = false);
+
+
+                         // --- публичная секция ---
+/** Проиграть AVI (MJPEG) с SD-карты. Возвращает число показанных кадров. */
+    size_t playAviFile(const char* path, bool loop = false,
+                    size_t maxFrames = 0, bool forceRotate = false);
+
+    // --- приватная секция ---
+    bool ensureAviBuffer(size_t need);
+    size_t playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
+                        size_t budget, bool forceRotate);
+
+    uint8_t* m_aviBuf     = nullptr;  // буфер под JPEG-чанк из AVI
+    size_t   m_aviBufSize = 0;
 
 private:
     bool decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,

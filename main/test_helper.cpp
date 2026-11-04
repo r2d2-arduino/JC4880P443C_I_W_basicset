@@ -12,8 +12,6 @@
 #include "../libs/JPEG_P4.h"
 
 
-
-
 namespace test {
 
     void text(ST7701_MPI_FB<16>& tft) {
@@ -73,7 +71,7 @@ namespace test {
 
     void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
         JPEG_P4 jpeg(tft);
-        
+
         if (!jpeg.init()) {
             ESP_LOGE("MAIN", "JPEG init failed");
             return;
@@ -97,5 +95,25 @@ namespace test {
         }
 
         heap_caps_free(fileBuf);
+    }
+
+    void video(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
+        JPEG_P4 jpeg(tft);
+
+        if (!jpeg.init()) {
+            ESP_LOGE("MAIN", "JPEG init failed");
+            return;
+        }
+
+        auto files = sd.get_file_list("/sdcard/video", ".avi", true);
+
+        for (const auto& path : files) {
+            uint64_t t0 = esp_timer_get_time();
+            jpeg.playAviFile(path.c_str());
+            ESP_LOGI("MAIN", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+            //vTaskDelay(pdMS_TO_TICKS(2000));
+            break;
+        }
+
     }
 }

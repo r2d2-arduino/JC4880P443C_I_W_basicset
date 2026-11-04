@@ -1,7 +1,7 @@
 #include "JPEG_P4.h"
 
 #include <cstring>
-
+#include <cstdio>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
@@ -14,6 +14,16 @@ static const char* TAG = "JPEG_P4";
 // ---------------------------------------------------------------------------
 // Жизненный цикл
 // ---------------------------------------------------------------------------
+static bool freadTag(FILE* f, char tag[4]) {
+    return fread(tag, 1, 4, f) == 4;
+}
+
+static uint32_t freadU32(FILE* f) {
+    uint8_t b[4];
+    if (fread(b, 1, 4, f) != 4) return 0;
+    return (uint32_t)b[0] | ((uint32_t)b[1] << 8) |
+           ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24);
+}
 
 JPEG_P4::~JPEG_P4() {
     deinit();
@@ -108,9 +118,11 @@ bool JPEG_P4::getJpegInfo(const uint8_t* jpegData, size_t jpegSize,
                  esp_err_to_name(ret));
         return false;
     }
+    #ifdef JPEG_P4_LOG
     ESP_LOGI(TAG, "JPEG: %lux%lu, sample: %d",
              (unsigned long)info->width, (unsigned long)info->height,
              info->sample_method);
+    #endif
     return true;
 }
 
@@ -200,8 +212,10 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
         // ВАЖНО: m_decodeBuffer НЕ освобождаем — он персистентный.
         return false;
     }
+    #ifdef JPEG_P4_LOG:
     ESP_LOGI(TAG, "Декодирование: %.1f мс, выход: %lu байт",
              (esp_timer_get_time() - t0) / 1000.0f, (unsigned long)outSize);
+    #endif
 
     uint16_t* fb = (uint16_t*)m_tft->get_framebuffer();
     memset(fb, 0, (size_t)fbW * fbH * sizeof(uint16_t));
@@ -251,7 +265,9 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
             memcpy(fb, m_rotateBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
         }
     }
+    #ifdef JPEG_P4_LOG:
     ESP_LOGI(TAG, "Обработка: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+    #endif
 
     // Синхронизация кэша CPU -> RAM (обязательно для P4 / MIPI-DSI).
     esp_cache_msync(fb, (size_t)fbW * fbH * sizeof(uint16_t),
@@ -344,4 +360,136 @@ size_t JPEG_P4::playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
 
     ESP_LOGI(TAG, "Проиграно кадров: %u", (unsigned)framesShown);
     return framesShown;
+}
+
+bool JPEG_P4::ensureAviBuffer(size_t need) {
+    if (m_aviBufSize >= need) return true;
+    size_t newSize = need < 0x20000 ? 0x20000 : need;   // минимум 128 КБ
+    newSize = (newSize + 15) & ~15u;
+    uint8_t* p = (uint8_t*)heap_caps_aligned_alloc(
+        16, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) { ESP_LOGE(TAG, "нет буфера AVI (%u байт)", (unsigned)newSize); return false; }
+    if (m_aviBuf) heap_caps_free(m_aviBuf);
+    m_aviBuf = p; m_aviBufSize = newSize;
+    return true;
+}
+
+// Проигрывает тело списка 'movi'. budget==0 => без лимита.
+size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
+                             size_t budget, bool forceRotate) {
+    const long bodyEnd = ftell(f) + bodyLen;
+    size_t shown = 0;
+    int64_t nextUs = esp_timer_get_time();   // абсолютное расписание кадров
+
+    while (ftell(f) + 8 <= bodyEnd) {
+        if (budget > 0 && shown >= budget) break;
+
+        char t[4];
+        if (!freadTag(f, t)) break;
+        uint32_t sz = freadU32(f);
+        if (sz == 0 && memcmp(t, "LIST", 4) != 0) break;  // защита от зацикливания
+
+        if (memcmp(t, "LIST", 4) == 0) {
+            char lt[4];
+            if (!freadTag(f, lt)) break;
+            if (memcmp(lt, "rec ", 4) == 0) {
+                // спускаемся внутрь 'rec ' — его чанки читаются в этом же цикле
+                continue;
+            }
+            fseek(f, (long)sz - 4 + ((sz - 4) & 1), SEEK_CUR);
+        }
+        else if (t[2] == 'd' && t[3] == 'c') {          // '00dc' => видео-кадр (JPEG)
+            if (!ensureAviBuffer(sz)) { fseek(f, (long)sz + (sz & 1), SEEK_CUR); continue; }
+            if (fread(m_aviBuf, 1, sz, f) != sz) break;
+            if (sz & 1) fseek(f, 1, SEEK_CUR);           // word-align padding
+
+            decodeAndShowFrame(m_aviBuf, sz, forceRotate);
+            ++shown;
+
+            // --- плавный pacing без накопления дрейфа ---
+            nextUs += (int64_t)uspFrame;
+            int64_t waitUs = nextUs - esp_timer_get_time();
+            if (waitUs > 0) {
+                if (waitUs > 2000) vTaskDelay(pdMS_TO_TICKS((waitUs - 1500) / 1000));
+                while (esp_timer_get_time() < nextUs) { } // доводим последние ~1.5 мс
+            } else if (waitUs < -(int64_t)uspFrame * 4) {
+                nextUs = esp_timer_get_time();           // сильно отстали — ресинк
+            }
+        }
+        else {
+            // 'JUNK', аудио '##wb', 'idx1' и пр. — пропускаем
+            fseek(f, (long)sz + (sz & 1), SEEK_CUR);
+        }
+    }
+    return shown;
+}
+
+size_t JPEG_P4::playAviFile(const char* path, bool loop,
+                            size_t maxFrames, bool forceRotate) {
+    if (!m_ready) { ESP_LOGE(TAG, "декодер не инициализирован"); return 0; }
+
+    size_t totalShown = 0;
+    do {
+        FILE* f = fopen(path, "rb");
+        if (!f) { ESP_LOGE(TAG, "не открыть %s", path); return totalShown; }
+
+        char tag[4];
+        uint32_t uspFrame = 40000;              // запасные 25 fps
+        size_t shownThisPass = 0;
+
+        if (freadTag(f, tag) && memcmp(tag, "RIFF", 4) == 0) {
+            uint32_t riffSize = freadU32(f);
+            if (freadTag(f, tag) && memcmp(tag, "AVI ", 4) == 0) {
+                const long aviEnd = 12 + (long)riffSize;
+
+                while (ftell(f) + 8 <= aviEnd) {
+                    if (!freadTag(f, tag)) break;
+                    uint32_t sz = freadU32(f);
+
+                    if (memcmp(tag, "LIST", 4) == 0) {
+                        char lt[4];
+                        if (!freadTag(f, lt)) break;
+
+                        if (memcmp(lt, "hdrl", 4) == 0) {
+                            // ищем 'avih' -> dwMicroSecPerFrame (период кадра, мкс)
+                            const long listEnd = ftell(f) + (long)sz - 4;
+                            while (ftell(f) + 8 <= listEnd) {
+                                char st[4];
+                                if (!freadTag(f, st)) break;
+                                uint32_t ssz = freadU32(f);
+                                if (memcmp(st, "avih", 4) == 0) {
+                                    uint32_t usp = freadU32(f);
+                                    if (usp > 0) uspFrame = usp;
+                                    fseek(f, (long)ssz - 4, SEEK_CUR);
+                                } else {
+                                    fseek(f, (long)ssz + (ssz & 1), SEEK_CUR);
+                                }
+                            }
+                        }
+                        else if (memcmp(lt, "movi", 4) == 0) {
+                            size_t budget = (maxFrames == 0) ? 0
+                                            : (maxFrames - totalShown);
+                            shownThisPass += playMoviList(f, (long)sz - 4,
+                                                          uspFrame, budget,
+                                                          forceRotate);
+                        }
+                        else {
+                            fseek(f, (long)sz - 4 + ((sz - 4) & 1), SEEK_CUR);
+                        }
+                    }
+                    else {
+                        fseek(f, (long)sz + (sz & 1), SEEK_CUR);
+                    }
+                }
+            }
+        }
+        fclose(f);
+
+        totalShown += shownThisPass;
+        if (maxFrames > 0 && totalShown >= maxFrames) break;
+        if (shownThisPass == 0) break;   // пустой/битый файл — не крутим цикл
+    } while (loop);
+
+    ESP_LOGI(TAG, "AVI: показано кадров %u", (unsigned)totalShown);
+    return totalShown;
 }

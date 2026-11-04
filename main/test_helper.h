@@ -11,4 +11,5 @@ namespace test {
     void draw(ST7701_MPI_FB<16>& tft);
     void touch(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle);
     void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd);
+    void video(ST7701_MPI_FB<16>& tft, SD_MMC& sd);
 }

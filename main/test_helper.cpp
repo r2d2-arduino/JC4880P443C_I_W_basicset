@@ -73,7 +73,7 @@ namespace test {
         JPEG_P4 jpeg(tft);
 
         if (!jpeg.init()) {
-            ESP_LOGE("MAIN", "JPEG init failed");
+            ESP_LOGE("JPEG", "JPEG init failed");
             return;
         }
 
@@ -90,7 +90,7 @@ namespace test {
             }
             uint64_t t0 = esp_timer_get_time();
             jpeg.showJpegData(fileBuf, fileSize);   // без tft!
-            ESP_LOGI("MAIN", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+            ESP_LOGI("JPEG", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
 

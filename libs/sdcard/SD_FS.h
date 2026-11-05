@@ -43,6 +43,8 @@ public:
     bool file_exists(const char* path);
     bool read_bin  (const char* path, uint8_t* buf, size_t buf_size, size_t& out_size);
 
+    sdmmc_card_t* card() const { return _card; }
+    
 protected:
     SD_FS() = default;
 

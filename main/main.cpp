@@ -81,4 +81,4 @@ extern "C" void app_main(void) {
 // text  13.6
 // draw  15.8
 // imag  25.0
-// jpeg  22.9
+// jpeg   8.4

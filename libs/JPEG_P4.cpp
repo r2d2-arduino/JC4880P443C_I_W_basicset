@@ -9,6 +9,9 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
+#include "freertos/semphr.h"
+#include "driver/sdmmc_host.h"
+
 static const char* TAG = "JPEG_P4";
 
 // ---------------------------------------------------------------------------
@@ -176,11 +179,16 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
     const bool needRotate = forceRotate ||
         (headerInfo.width == fbH && headerInfo.height == fbW);
 
+    
     uint16_t outW = headerInfo.width;
     uint16_t outH = headerInfo.height;
     if (needRotate) {
         outW = headerInfo.height;
         outH = headerInfo.width;
+        
+        #ifdef JPEG_P4_LOG
+        ESP_LOGE(TAG, "Set ROtation 90 degree");
+        #endif
     }
 
     const size_t paddedW = ((size_t)outW + 15) & ~15u;
@@ -200,78 +208,87 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
         .conv_std      = JPEG_YUV_RGB_CONV_STD_BT601,
     };
 
+    const bool exactFit = (headerInfo.width == fbW && headerInfo.height == fbH && !needRotate);
+    bool directToFb = exactFit && (fbW % 16 == 0) && (fbH % 16 == 0);
+
+    uint8_t* outBuf = directToFb ? (uint8_t*)m_tft->get_framebuffer() : m_decodeBuffer;
+    size_t   outCap = directToFb ? (size_t)fbW * fbH * sizeof(uint16_t) : m_decodeBufferSize;
+
+
+
     // Декодируем в ПЕРСИСТЕНТНЫЙ буфер.
     uint64_t t0 = esp_timer_get_time();
     uint32_t outSize = 0;
     esp_err_t ret = jpeg_decoder_process(m_decoder, &decodeCfg,
-                                         jpegData, jpegSize,
-                                         m_decodeBuffer, m_decodeBufferSize,
-                                         &outSize);
+                                        jpegData, jpegSize,
+                                        outBuf, outCap, &outSize);
+
+    if (ret != ESP_OK && directToFb) {
+        // Аппаратный декодер не принял фреймбуфер — откат на буфер декодера.
+        directToFb = false;
+        ret = jpeg_decoder_process(m_decoder, &decodeCfg,
+                                jpegData, jpegSize,
+                                m_decodeBuffer, m_decodeBufferSize, &outSize);
+    }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "Ошибка декодирования: %s", esp_err_to_name(ret));
-        // ВАЖНО: m_decodeBuffer НЕ освобождаем — он персистентный.
         return false;
     }
-    #ifdef JPEG_P4_LOG:
+
+    #ifdef JPEG_P4_LOG
     ESP_LOGI(TAG, "Декодирование: %.1f мс, выход: %lu байт",
              (esp_timer_get_time() - t0) / 1000.0f, (unsigned long)outSize);
     #endif
 
     uint16_t* fb = (uint16_t*)m_tft->get_framebuffer();
-    memset(fb, 0, (size_t)fbW * fbH * sizeof(uint16_t));
 
-    // Перенос кадра во фреймбуфер.
-    t0 = esp_timer_get_time();
-    if (headerInfo.width == fbW && headerInfo.height == fbH && !needRotate) {
-        // Точное совпадение.
-        memcpy(fb, m_decodeBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
+    if (!directToFb) {
+        t0 = esp_timer_get_time();
+        if (exactFit) {
+            memcpy(fb, m_decodeBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
+        } else if (needRotate) {
+            // Поворот 90° в персистентный буфер, затем центрирование.
+            rotateRgb565_90cw((const uint16_t*)m_decodeBuffer,
+                            headerInfo.width, headerInfo.height,
+                            m_rotateBuffer, fbW, fbH);
 
-    } else if (needRotate) {
-        // Поворот 90° в персистентный буфер, затем центрирование.
-        rotateRgb565_90cw((const uint16_t*)m_decodeBuffer,
-                          headerInfo.width, headerInfo.height,
-                          m_rotateBuffer, fbW, fbH);
-
-        const int offsetX = (fbW > outW) ? (fbW - outW) / 2 : 0;
-        const int offsetY = (fbH > outH) ? (fbH - outH) / 2 : 0;
-        for (int y = 0; y < outH && (y + offsetY) < fbH; ++y) {
-            uint16_t* srcRow = m_rotateBuffer + (size_t)y * fbW;
-            uint16_t* dstRow = fb + (size_t)(y + offsetY) * fbW + offsetX;
-            const size_t copyW =
-                (outW + offsetX <= fbW) ? outW : (fbW - offsetX);
-            if (copyW > 0) {
-                memcpy(dstRow, srcRow + offsetX, copyW * sizeof(uint16_t));
-            }
-        }
-
-    } else {
-        // Масштабирование / центрирование.
-        const int offsetX = (fbW > headerInfo.width)  ? (fbW - headerInfo.width)  / 2 : 0;
-        const int offsetY = (fbH > headerInfo.height) ? (fbH - headerInfo.height) / 2 : 0;
-
-        if (headerInfo.width <= fbW && headerInfo.height <= fbH) {
-            // Кадр меньше экрана — центрируем.
-            for (int y = 0; y < headerInfo.height && (y + offsetY) < fbH; ++y) {
-                const uint16_t* srcRow =
-                    (const uint16_t*)m_decodeBuffer + (size_t)y * headerInfo.width;
+            const int offsetX = (fbW > outW) ? (fbW - outW) / 2 : 0;
+            const int offsetY = (fbH > outH) ? (fbH - outH) / 2 : 0;
+            for (int y = 0; y < outH && (y + offsetY) < fbH; ++y) {
+                uint16_t* srcRow = m_rotateBuffer + (size_t)y * fbW;
                 uint16_t* dstRow = fb + (size_t)(y + offsetY) * fbW + offsetX;
-                memcpy(dstRow, srcRow, headerInfo.width * sizeof(uint16_t));
+                const size_t copyW =
+                    (outW + offsetX <= fbW) ? outW : (fbW - offsetX);
+                if (copyW > 0) {
+                    memcpy(dstRow, srcRow + offsetX, copyW * sizeof(uint16_t));
+                }
             }
+
         } else {
-            // Кадр больше экрана — масштабируем, используя буфер поворота как временный.
-            scaleRgb565((const uint16_t*)m_decodeBuffer,
-                        headerInfo.width, headerInfo.height,
-                        m_rotateBuffer, fbW, fbH);
-            memcpy(fb, m_rotateBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
+            // Масштабирование / центрирование.
+            const int offsetX = (fbW > headerInfo.width)  ? (fbW - headerInfo.width)  / 2 : 0;
+            const int offsetY = (fbH > headerInfo.height) ? (fbH - headerInfo.height) / 2 : 0;
+
+            if (headerInfo.width <= fbW && headerInfo.height <= fbH) {
+                // Кадр меньше экрана — центрируем.
+                for (int y = 0; y < headerInfo.height && (y + offsetY) < fbH; ++y) {
+                    const uint16_t* srcRow =
+                        (const uint16_t*)m_decodeBuffer + (size_t)y * headerInfo.width;
+                    uint16_t* dstRow = fb + (size_t)(y + offsetY) * fbW + offsetX;
+                    memcpy(dstRow, srcRow, headerInfo.width * sizeof(uint16_t));
+                }
+            } else {
+                // Кадр больше экрана — масштабируем, используя буфер поворота как временный.
+                scaleRgb565((const uint16_t*)m_decodeBuffer,
+                            headerInfo.width, headerInfo.height,
+                            m_rotateBuffer, fbW, fbH);
+                memcpy(fb, m_rotateBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
+            }
         }
     }
-    #ifdef JPEG_P4_LOG:
+    #ifdef JPEG_P4_LOG
     ESP_LOGI(TAG, "Обработка: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
     #endif
-
-    // Синхронизация кэша CPU -> RAM (обязательно для P4 / MIPI-DSI).
-    esp_cache_msync(fb, (size_t)fbW * fbH * sizeof(uint16_t),
-                    ESP_CACHE_MSYNC_FLAG_DIR_C2M);
 
     // ВАЖНО: буферы НЕ освобождаем — только в deinit().
     m_tft->show();
@@ -362,76 +379,198 @@ size_t JPEG_P4::playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
     return framesShown;
 }
 
-bool JPEG_P4::ensureAviBuffer(size_t need) {
-    if (m_aviBufSize >= need) return true;
-    size_t newSize = need < 0x20000 ? 0x20000 : need;   // минимум 128 КБ
-    newSize = (newSize + 15) & ~15u;
-    uint8_t* p = (uint8_t*)heap_caps_aligned_alloc(
-        16, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!p) { ESP_LOGE(TAG, "нет буфера AVI (%u байт)", (unsigned)newSize); return false; }
-    if (m_aviBuf) heap_caps_free(m_aviBuf);
-    m_aviBuf = p; m_aviBufSize = newSize;
-    return true;
-}
 
-// Проигрывает тело списка 'movi'. budget==0 => без лимита.
-size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
-                             size_t budget, bool forceRotate) {
-    const long bodyEnd = ftell(f) + bodyLen;
-    size_t shown = 0;
-    int64_t nextUs = esp_timer_get_time();   // абсолютное расписание кадров
-
-    while (ftell(f) + 8 <= bodyEnd) {
-        if (budget > 0 && shown >= budget) break;
-
+// Поиск следующего видео-чанка ('##dc') в теле 'movi', с пропуском
+// 'JUNK', 'rec ', аудио-чанков и пр. Позиция возвращается в pos.
+bool JPEG_P4::findNextAviVideoChunk(FILE* f, long& pos, long end, uint32_t& sz) {
+    while (pos + 8 <= end) {
+        fseek(f, pos, SEEK_SET);
         char t[4];
-        if (!freadTag(f, t)) break;
-        uint32_t sz = freadU32(f);
-        if (sz == 0 && memcmp(t, "LIST", 4) != 0) break;  // защита от зацикливания
+        if (!freadTag(f, t)) return false;
+        uint32_t csz = freadU32(f);
+        if (csz == 0 && memcmp(t, "LIST", 4) != 0) return false;
 
         if (memcmp(t, "LIST", 4) == 0) {
             char lt[4];
-            if (!freadTag(f, lt)) break;
+            if (!freadTag(f, lt)) return false;
             if (memcmp(lt, "rec ", 4) == 0) {
-                // спускаемся внутрь 'rec ' — его чанки читаются в этом же цикле
-                continue;
+                pos += 12;                 // спускаемся внутрь 'rec '
+            } else {
+                pos += 8 + csz + (csz & 1);
             }
-            fseek(f, (long)sz - 4 + ((sz - 4) & 1), SEEK_CUR);
+            continue;
         }
-        else if (t[2] == 'd' && t[3] == 'c') {          // '00dc' => видео-кадр (JPEG)
-            if (!ensureAviBuffer(sz)) { fseek(f, (long)sz + (sz & 1), SEEK_CUR); continue; }
-            if (fread(m_aviBuf, 1, sz, f) != sz) break;
-            if (sz & 1) fseek(f, 1, SEEK_CUR);           // word-align padding
-
-            decodeAndShowFrame(m_aviBuf, sz, forceRotate);
-            ++shown;
-
-            // --- плавный pacing без накопления дрейфа ---
-            nextUs += (int64_t)uspFrame;
-            int64_t waitUs = nextUs - esp_timer_get_time();
-            if (waitUs > 0) {
-                if (waitUs > 2000) vTaskDelay(pdMS_TO_TICKS((waitUs - 1500) / 1000));
-                while (esp_timer_get_time() < nextUs) { } // доводим последние ~1.5 мс
-            } else if (waitUs < -(int64_t)uspFrame * 4) {
-                nextUs = esp_timer_get_time();           // сильно отстали — ресинк
-            }
+        if (t[2] == 'd' && t[3] == 'c') {  // видео-кадр
+            pos += 8;                      // теперь указывает на данные
+            sz = csz;
+            return true;
         }
-        else {
-            // 'JUNK', аудио '##wb', 'idx1' и пр. — пропускаем
-            fseek(f, (long)sz + (sz & 1), SEEK_CUR);
-        }
+        pos += 8 + csz + (csz & 1);        // JUNK / аудио / прочее
     }
+    return false;
+}
+
+bool JPEG_P4::aviGrowSlot(AviSlot& s, size_t need) {
+    if (s.cap >= need) return true;
+    size_t newSize = need < 0x40000 ? 0x40000 : need;  // минимум 256 КБ
+    newSize = (newSize + 15) & ~15u;
+    uint8_t* p = (uint8_t*)heap_caps_aligned_alloc(
+        16, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!p) {
+        ESP_LOGE(TAG, "нет буфера AVI (%u байт)", (unsigned)newSize);
+        return false;
+    }
+    if (s.buf) heap_caps_free(s.buf);
+    s.buf = p;
+    s.cap = newSize;
+    return true;
+}
+
+// Задача предвыборки: ищет чанки и читает JPEG-кадры с SD, пока
+// основной поток декодирует/показывает предыдущие.
+void JPEG_P4::aviReadTask(void* arg) {
+    AviReadCtx* c = (AviReadCtx*)arg;
+    uint8_t i = 0;
+
+    while (!c->stop) {
+        // 1. Ждём свободный слот (таймаут, чтобы видеть stop).
+        if (xSemaphoreTake(c->freeSem, pdMS_TO_TICKS(100)) != pdTRUE) continue;
+        if (c->stop) { xSemaphoreGive(c->freeSem); break; }
+        AviSlot& s = c->slots[i];
+
+        // 2. Ищем следующий видео-чанк.
+        uint32_t sz = 0;
+        long dataPos = 0;
+        bool found = false;
+        while (!c->stop && findNextAviVideoChunk(c->f, c->pos, c->end, sz)) {
+            dataPos = c->pos;
+            c->pos += (long)sz + (sz & 1);
+            if (sz < 4) continue;
+            found = true;
+            break;
+        }
+        if (c->stop) { xSemaphoreGive(c->freeSem); break; }
+        if (!found) {
+            s.size = 0;                    // маркер конца данных
+            xSemaphoreGive(c->fillSem);
+            break;
+        }
+
+        // 3. Читаем кадр в слот.
+        bool ok = aviGrowSlot(s, sz);
+        if (ok && !c->stop) {
+            fseek(c->f, dataPos, SEEK_SET);
+            ok = (fread(s.buf, 1, sz, c->f) == sz);
+        }
+        s.size = ok ? sz : 0;
+        xSemaphoreGive(c->fillSem);
+        if (!ok) break;
+
+        i = (uint8_t)((i + 1) % c->nSlots);
+
+        // 4. Ждём освобождения этого слота потребителем.
+        bool got = false;
+        while (!c->stop) {
+            if (xSemaphoreTake(c->freeSem, pdMS_TO_TICKS(100)) == pdTRUE) {
+                got = true;
+                break;
+            }
+        }
+        if (!got) break;                   // stop: счётчик не брали — возвращать нечего
+        xSemaphoreGive(c->freeSem);        // вернуть счётчик в пул
+    }
+
+    xSemaphoreGive(c->doneSem);            // сообщить владельцу
+    vTaskSuspend(NULL);                    // уснуть до удаления владельцем
+}
+
+size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
+                             size_t budget, bool forceRotate) {
+    const long bodyStart = ftell(f);
+    const long bodyEnd   = bodyStart + bodyLen;
+
+    static const uint8_t NSLOTS = 3;
+    AviSlot slots[NSLOTS] = {};
+    AviReadCtx ctx{};
+    ctx.f = f;  
+    ctx.pos = bodyStart;  
+    ctx.end = bodyEnd;
+    ctx.slots = slots;  
+    ctx.nSlots = NSLOTS;  
+    ctx.stop = false;
+    ctx.fillSem = xSemaphoreCreateCounting(NSLOTS, 0);
+    ctx.freeSem = xSemaphoreCreateCounting(NSLOTS, NSLOTS);
+    ctx.doneSem = xSemaphoreCreateBinary();
+    if (!ctx.fillSem || !ctx.freeSem || !ctx.doneSem) return 0;
+
+    TaskHandle_t task = nullptr;
+    xTaskCreatePinnedToCore(aviReadTask, "avi_read", 6144, &ctx,
+                            tskIDLE_PRIORITY + 3, &task, 0);
+
+    size_t shown = 0;
+    uint8_t slotIdx = 0;
+    int64_t nextUs = esp_timer_get_time();
+
+    for (;;) {
+        if (budget > 0 && shown >= budget) break;
+        if (xSemaphoreTake(ctx.fillSem, pdMS_TO_TICKS(5000)) != pdTRUE) {
+            ESP_LOGE(TAG, "AVI: таймаут чтения");
+            break;
+        }
+        AviSlot& s = slots[slotIdx];
+        if (s.size == 0) break;
+
+        decodeAndShowFrame(s.buf, s.size, forceRotate);
+        ++shown;
+
+        nextUs += (int64_t)uspFrame;
+        int64_t waitUs = nextUs - esp_timer_get_time();
+        if (waitUs > 0) {
+            if (waitUs > 2000) vTaskDelay(pdMS_TO_TICKS((waitUs - 1500) / 1000));
+            while (esp_timer_get_time() < nextUs) { }
+        } else if (waitUs < -(int64_t)uspFrame * 4) {
+            nextUs = esp_timer_get_time();
+        }
+
+        xSemaphoreGive(ctx.freeSem);
+        slotIdx = (uint8_t)((slotIdx + 1) % NSLOTS);
+    }
+
+    // --- корректное завершение задачи чтения ---
+    ctx.stop = true;
+    xSemaphoreGive(ctx.freeSem);            // протолкнуть возможное ожидание
+    if (xSemaphoreTake(ctx.doneSem, pdMS_TO_TICKS(3000)) != pdTRUE) {
+        ESP_LOGE(TAG, "AVI: задача чтения не ответила на остановку");
+    }
+    if (task) {
+        vTaskDelete(task);                  // задача взвешена — удаление безопасно
+        task = nullptr;
+    }
+
+    vSemaphoreDelete(ctx.fillSem);
+    vSemaphoreDelete(ctx.freeSem);
+    vSemaphoreDelete(ctx.doneSem);
+    for (auto& s : slots) {
+        if (s.buf) heap_caps_free(s.buf);
+    }
+    fseek(f, bodyEnd, SEEK_SET);
     return shown;
 }
 
 size_t JPEG_P4::playAviFile(const char* path, bool loop,
                             size_t maxFrames, bool forceRotate) {
     if (!m_ready) { ESP_LOGE(TAG, "декодер не инициализирован"); return 0; }
-
     size_t totalShown = 0;
+
+    const size_t IOBUF_SZ = 0x40000;                 // 256 КБ
+    uint8_t* ioBuf = (uint8_t*)heap_caps_aligned_alloc(
+                        512, IOBUF_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!ioBuf) ESP_LOGW(TAG, "нет буфера под setvbuf — будет медленно");
+
     do {
         FILE* f = fopen(path, "rb");
-        if (!f) { ESP_LOGE(TAG, "не открыть %s", path); return totalShown; }
+        if (!f) { ESP_LOGE(TAG, "не открыть %s", path); break; }
+        if (ioBuf) setvbuf(f, (char*)ioBuf, _IOFBF, IOBUF_SZ); 
 
         char tag[4];
         uint32_t uspFrame = 40000;              // запасные 25 fps
@@ -481,6 +620,10 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
                         fseek(f, (long)sz + (sz & 1), SEEK_CUR);
                     }
                 }
+                ESP_LOGI(TAG, "AVI: период кадра %lu мкс => ~%lu.%02lu fps",
+                    (unsigned long)uspFrame,
+                    (unsigned long)(1000000UL / uspFrame),
+                    (unsigned long)((100000000UL / uspFrame) % 100));
             }
         }
         fclose(f);
@@ -490,6 +633,7 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
         if (shownThisPass == 0) break;   // пустой/битый файл — не крутим цикл
     } while (loop);
 
+    if (ioBuf) heap_caps_free(ioBuf);
     ESP_LOGI(TAG, "AVI: показано кадров %u", (unsigned)totalShown);
     return totalShown;
 }

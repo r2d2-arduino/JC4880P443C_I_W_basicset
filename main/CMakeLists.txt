@@ -12,7 +12,7 @@ idf_component_register(
         driver
         esp_timer
         #JPEG
-        esp_jpeg esp_driver_jpeg
+        esp_jpeg esp_driver_jpeg esp_driver_ppa 
         #SDMMC reqs
         fatfs sdmmc esp_driver_sdmmc esp_driver_gpio
         esp_codec_dev

@@ -76,10 +76,13 @@ namespace test {
             ESP_LOGE("JPEG", "JPEG init failed");
             return;
         }
+        jpeg.setFit(JpegFit::FIT);
+        //jpeg.setRotation(Rotation::DEGREE_0);
+        jpeg.setAutoRotate(true);
 
-        auto files = sd.get_file_list("/sdcard/jpeg", ".jpg", true);
+        auto files = sd.get_file_list("/sdcard/jpeg", "", true);
 
-        const size_t MAX_FILE_SIZE = 1024 * 1024;
+        const size_t MAX_FILE_SIZE = 2 * 1024 * 1024;
         uint8_t* fileBuf = (uint8_t*)heap_caps_malloc(
             MAX_FILE_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
 
@@ -99,6 +102,9 @@ namespace test {
 
     void video(ST7701_MPI_FB<16>& tft, SD_MMC& sd) {
         JPEG_P4 jpeg(tft);
+
+        jpeg.setFit(JpegFit::FIT);
+        jpeg.setRotation(Rotation::DEGREE_90);
 
         if (!jpeg.init()) {
             ESP_LOGE("MAIN", "JPEG init failed");

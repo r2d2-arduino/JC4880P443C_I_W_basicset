@@ -1,5 +1,6 @@
 #include "JPEG_P4.h"
 
+#include <algorithm>
 #include <cstring>
 #include <cstdio>
 #include "esp_log.h"
@@ -13,6 +14,14 @@
 #include "driver/sdmmc_host.h"
 
 static const char* TAG = "JPEG_P4";
+
+// Регистр PPA хранит масштаб как int(8 бит) + frac(4 бита): диапазон [1/16, 256).
+static constexpr uint32_t PPA_SCALE16_MIN = 1;
+static constexpr uint32_t PPA_SCALE16_MAX = 4095;
+
+static inline uint32_t alignUp(uint32_t v, uint32_t a) { return (v + a - 1) & ~(a - 1); }
+static inline uint32_t ceilDiv(uint32_t a, uint32_t b)  { return (a + b - 1) / b; }
+static inline uint32_t roundDiv(uint32_t a, uint32_t b) { return (a + b / 2) / b; }
 
 // ---------------------------------------------------------------------------
 // Жизненный цикл
@@ -56,42 +65,32 @@ bool JPEG_P4::init() {
     const uint16_t fbW = m_tft->phys_width;
     const uint16_t fbH = m_tft->phys_height;
 
-    // 2. Буфер выхода декодера: кадр дисплея + 16-пиксельный padding (YUV420/422).
+    // 2. Базовый буфер выхода декодера: один кадр дисплея + 16-пиксельный padding
+    //    (YUV420/422). При показе более крупного фото он дорастёт — см. ensureDecodeBuffer.
     const size_t paddedW = ((size_t)fbW + 15) & ~15u;
     const size_t paddedH = ((size_t)fbH + 15) & ~15u;
-    const size_t decodeBufBytes = paddedW * paddedH * sizeof(uint16_t);
-
-    jpeg_decode_memory_alloc_cfg_t memCfg = {
-        .buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER,
-    };
-    m_decodeBuffer = (uint8_t*)jpeg_alloc_decoder_mem(
-        decodeBufBytes, &memCfg, &m_decodeBufferSize);
-    if (!m_decodeBuffer) {
-        ESP_LOGE(TAG, "Не удалось выделить буфер декодера (%u байт)",
-                 (unsigned)decodeBufBytes);
+    if (!ensureDecodeBuffer(paddedW * paddedH * sizeof(uint16_t))) {
         deinit();
         return false;
     }
 
-    // 3. Буфер поворота/масштабирования — ровно кадр дисплея.
-    m_rotateBufferSize = (size_t)fbW * fbH * sizeof(uint16_t);
-    m_rotateBuffer = (uint16_t*)heap_caps_aligned_alloc(
-        16, m_rotateBufferSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!m_rotateBuffer) {
-        ESP_LOGE(TAG, "Не удалось выделить буфер поворота (%u байт)",
-                 (unsigned)m_rotateBufferSize);
-        deinit();
-        return false;
+    // 3. PPA: масштаб/поворот/кроп одним проходом, прямо во фреймбуфер.
+    //    Полноэкранный временный буфер при этом не нужен вовсе — он выделяется
+    //    лениво и только если PPA не заработал (см. ensureRotateBuffer).
+    if (m_cfg.usePpa) {
+        ppaInit();
     }
 
     m_ready = true;
-    ESP_LOGI(TAG, "Инициализирован: дисплей %ux%u, буфер декодера %u байт",
-             fbW, fbH, (unsigned)m_decodeBufferSize);
+    ESP_LOGI(TAG, "Инициализирован: дисплей %ux%u, буфер декодера %u байт, PPA %s",
+             fbW, fbH, (unsigned)m_decodeBufferSize,
+             m_ppaSrm ? "активен" : "недоступен (программный путь)");
     return true;
 }
 
 void JPEG_P4::deinit() {
     // ЕДИНСТВЕННОЕ место освобождения персистентных буферов.
+    ppaDeinit();
     if (m_rotateBuffer) {
         heap_caps_free(m_rotateBuffer);
         m_rotateBuffer     = nullptr;
@@ -109,8 +108,71 @@ void JPEG_P4::deinit() {
     m_ready = false;
 }
 
+bool JPEG_P4::ppaInit() {
+    ppa_client_config_t srmCfg = {
+        .oper_type             = PPA_OPERATION_SRM,
+        .max_pending_trans_num = 1,
+        .data_burst_length     = PPA_DATA_BURST_LENGTH_128,
+    };
+    esp_err_t err = ppa_register_client(&srmCfg, &m_ppaSrm);
+    if (err != ESP_OK) {
+        m_ppaSrm = nullptr;
+        ESP_LOGW(TAG, "PPA SRM недоступен (%s) — обработка программная",
+                 esp_err_to_name(err));
+        return false;
+    }
+
+    ppa_client_config_t fillCfg = {
+        .oper_type             = PPA_OPERATION_FILL,
+        .max_pending_trans_num = 1,
+        .data_burst_length     = PPA_DATA_BURST_LENGTH_128,
+    };
+    err = ppa_register_client(&fillCfg, &m_ppaFill);
+    if (err != ESP_OK) {
+        // Не смертельно: поля зальёт CPU.
+        m_ppaFill = nullptr;
+        ESP_LOGW(TAG, "PPA FILL недоступен (%s) — поля заливает CPU",
+                 esp_err_to_name(err));
+    }
+    return true;
+}
+
+void JPEG_P4::ppaDeinit() {
+    if (m_ppaFill) { ppa_unregister_client(m_ppaFill); m_ppaFill = nullptr; }
+    if (m_ppaSrm)  { ppa_unregister_client(m_ppaSrm);  m_ppaSrm  = nullptr; }
+}
+
+bool JPEG_P4::ensureDecodeBuffer(size_t need) {
+    if (m_decodeBufferSize >= need) return true;
+
+    if (need > m_cfg.maxDecodeBufferBytes) {
+        ESP_LOGE(TAG, "Кадр требует %u байт выхода декодера, потолок %u байт. "
+                      "Аппаратный декодер не умеет уменьшать изображение, поэтому ему "
+                      "нужен буфер полного разрешения; поднимите Config::maxDecodeBufferBytes.",
+                 (unsigned)need, (unsigned)m_cfg.maxDecodeBufferBytes);
+        return false;
+    }
+
+    jpeg_decode_memory_alloc_cfg_t memCfg = {
+        .buffer_direction = JPEG_DEC_ALLOC_OUTPUT_BUFFER,
+    };
+    // Сначала выделяем новый буфер и только потом освобождаем старый: если PSRAM
+    // не даст нужный кусок, рабочий буфер останется цел.
+    size_t allocated = 0;
+    uint8_t* p = (uint8_t*)jpeg_alloc_decoder_mem(need, &memCfg, &allocated);
+    if (!p) {
+        ESP_LOGE(TAG, "Не удалось выделить буфер декодера на %u байт", (unsigned)need);
+        return false;
+    }
+    if (m_decodeBuffer) heap_caps_free(m_decodeBuffer);
+    m_decodeBuffer     = p;
+    m_decodeBufferSize = allocated;
+    ESP_LOGI(TAG, "Буфер декодера вырос до %u байт", (unsigned)allocated);
+    return true;
+}
+
 // ---------------------------------------------------------------------------
-// Вспомогательные
+// Расчёт размещения кадра
 // ---------------------------------------------------------------------------
 
 bool JPEG_P4::getJpegInfo(const uint8_t* jpegData, size_t jpegSize,
@@ -129,32 +191,397 @@ bool JPEG_P4::getJpegInfo(const uint8_t* jpegData, size_t jpegSize,
     return true;
 }
 
-void JPEG_P4::rotateRgb565_90cw(const uint16_t* src, int srcW, int srcH,
-                                uint16_t* dst, int dstW, int dstH) {
-    for (int y = 0; y < srcH; ++y) {
-        for (int x = 0; x < srcW; ++x) {
-            const int dx = srcH - 1 - y;
-            const int dy = x;
-            if (dx < dstW && dy < dstH) {
-                dst[dy * dstW + dx] = src[y * srcW + x];
+ppa_srm_rotation_angle_t JPEG_P4::toPpaAngle(Rotation rot) {
+    // Публичная семантика — поворот ПО ЧАСОВОЙ, PPA вращает ПРОТИВ часовой.
+    switch (rot) {
+        case Rotation::DEGREE_90:  return PPA_SRM_ROTATION_ANGLE_270;
+        case Rotation::DEGREE_180: return PPA_SRM_ROTATION_ANGLE_180;
+        case Rotation::DEGREE_270: return PPA_SRM_ROTATION_ANGLE_90;
+        default:                   return PPA_SRM_ROTATION_ANGLE_0;
+    }
+}
+
+void JPEG_P4::resolveDecodedSize(const jpeg_decode_picture_info_t& info,
+                                 uint32_t outSize, uint32_t bytesPerPixel,
+                                 uint32_t& picW, uint32_t& picH) {
+    // Аппаратный декодер достраивает кадр до границы MCU, поэтому stride строки
+    // может быть больше info.width (jpeg_parse_marker.c: mcux = hi[0]*8, mcuy = vi[0]*8;
+    // jpeg_decode.c: out_size = process_h * process_v * bpp / 8).
+    // Точные mcux/mcuy наружу не отдаются — выводим их из метода субдискретизации
+    // и сверяем с фактическим out_size.
+    uint32_t mcuX = 16, mcuY = 16;
+    switch (info.sample_method) {
+        case JPEG_DOWN_SAMPLING_YUV444: mcuX = 8;  mcuY = 8;  break;
+        case JPEG_DOWN_SAMPLING_YUV422: mcuX = 16; mcuY = 8;  break;
+        case JPEG_DOWN_SAMPLING_YUV420: mcuX = 16; mcuY = 16; break;
+        case JPEG_DOWN_SAMPLING_GRAY:   mcuX = 8;  mcuY = 8;  break;
+        default: break;
+    }
+
+    picW = alignUp(info.width,  mcuX);
+    picH = alignUp(info.height, mcuY);
+    if ((uint64_t)picW * picH * bytesPerPixel == outSize) {
+        return;
+    }
+
+    // Не сошлось — перебираем возможные выравнивания (8/16) по фактическому размеру.
+    const uint32_t wCand[3] = { info.width,  alignUp(info.width,  8), alignUp(info.width,  16) };
+    const uint32_t hCand[3] = { info.height, alignUp(info.height, 8), alignUp(info.height, 16) };
+    for (uint32_t w : wCand) {
+        for (uint32_t h : hCand) {
+            if ((uint64_t)w * h * bytesPerPixel == outSize) {
+                picW = w;
+                picH = h;
+                return;
             }
+        }
+    }
+
+    ESP_LOGW(TAG, "Не удалось вывести MCU-размер кадра (out_size=%lu), беру выравнивание 16",
+             (unsigned long)outSize);
+    picW = alignUp(info.width,  16);
+    picH = alignUp(info.height, 16);
+}
+
+void JPEG_P4::solveAxis(uint32_t scale16, uint32_t target, uint32_t srcN,
+                        uint32_t& blockN, uint32_t& outN) {
+    // Наибольшее n, при котором floor(scale16 * n / 16) <= target.
+    // Формула тождественна той, по которой драйвер PPA считает выходной блок
+    // (scale_int * n + scale_frag * n / 16 == floor(scale16 * n / 16)),
+    // поэтому выход никогда не вылезет за пределы экрана.
+    uint32_t n = (uint32_t)(((uint64_t)target * 16 + 15) / scale16);
+    if (n > srcN) n = srcN;
+    if (n == 0)   n = 1;
+    blockN = n;
+    outN   = (uint32_t)((uint64_t)scale16 * n / 16);
+}
+
+uint32_t JPEG_P4::refineScale(uint32_t start, uint32_t target, uint32_t srcN) {
+    // Точное попадание в target возможно не при каждом кванте 1/16: при увеличении
+    // шаг кванта крупнее пикселя, и по краю остаётся полоса. Ищем соседний квант,
+    // дающий ровно target; цена — чуть больший кроп входа.
+    for (uint32_t s = start; s <= start + 16 && s <= PPA_SCALE16_MAX; ++s) {
+        uint32_t blockN = 0, outN = 0;
+        solveAxis(s, target, srcN, blockN, outN);
+        if (outN == target) return s;
+    }
+    return start;
+}
+
+uint32_t JPEG_P4::refineScaleBoth(uint32_t start, uint32_t tgtX, uint32_t srcW,
+                                  uint32_t tgtY, uint32_t srcH) {
+    // То же, но масштаб один на обе оси (пропорции не ломаем) — ищем квант,
+    // при котором обе оси попадают в цель одновременно.
+    for (uint32_t s = start; s <= start + 16 && s <= PPA_SCALE16_MAX; ++s) {
+        uint32_t bw = 0, ow = 0, bh = 0, oh = 0;
+        solveAxis(s, tgtX, srcW, bw, ow);
+        solveAxis(s, tgtY, srcH, bh, oh);
+        if (ow == tgtX && oh == tgtY) return s;
+    }
+    return start;
+}
+
+bool JPEG_P4::buildPlan(const jpeg_decode_picture_info_t& info,
+                        uint32_t picW, uint32_t picH, Rotation rot, JpegFit fit,
+                        uint32_t fbW, uint32_t fbH, FramePlan& plan) {
+    const uint32_t srcW = info.width;
+    const uint32_t srcH = info.height;
+    if (!srcW || !srcH || !fbW || !fbH) return false;
+    if (srcW > picW || srcH > picH) {
+        ESP_LOGE(TAG, "Полезная область %lux%lu больше буфера %lux%lu",
+                 (unsigned long)srcW, (unsigned long)srcH,
+                 (unsigned long)picW, (unsigned long)picH);
+        return false;
+    }
+
+    const bool swapped = (rot == Rotation::DEGREE_90 || rot == Rotation::DEGREE_270);
+    // tgtX — размер выходной оси, который даёт scale_x * block_w (входная ШИРИНА);
+    // tgtY — который даёт scale_y * block_h. При 90/270 драйвер их переставляет.
+    const uint32_t tgtX = swapped ? fbH : fbW;
+    const uint32_t tgtY = swapped ? fbW : fbH;
+    // размеры кадра уже после поворота
+    const uint32_t effW = swapped ? srcH : srcW;
+    const uint32_t effH = swapped ? srcW : srcH;
+
+    uint32_t sx16, sy16;
+    switch (fit) {
+        case JpegFit::FILL:
+            // Масштаб ВВЕРХ до шага 1/16: кадр гарантированно накроет экран,
+            // излишек срежется центральным кропом входного блока.
+            sx16 = sy16 = std::max(ceilDiv(fbW * 16, effW), ceilDiv(fbH * 16, effH));
+            break;
+        case JpegFit::STRETCH:
+            sx16 = roundDiv(tgtX * 16, srcW);
+            sy16 = roundDiv(tgtY * 16, srcH);
+            break;
+        case JpegFit::CENTER:
+            sx16 = sy16 = 16;
+            break;
+        case JpegFit::FIT:
+        default:
+            // Масштаб квантуется шагом 1/16. Округление ВНИЗ давало бы заметную
+            // чёрную рамку (кадр до 6% меньше возможного), поэтому округляем к
+            // БЛИЖАЙШЕМУ кванту: избыток по ограничивающей оси срезается центральным
+            // кропом — обычно единицы процентов, зато картинка занимает всю рамку.
+            sx16 = sy16 = std::min(roundDiv(fbW * 16, effW), roundDiv(fbH * 16, effH));
+            break;
+    }
+
+    if (sx16 < PPA_SCALE16_MIN || sy16 < PPA_SCALE16_MIN ||
+        sx16 > PPA_SCALE16_MAX || sy16 > PPA_SCALE16_MAX) {
+        ESP_LOGE(TAG, "Кадр %lux%lu не вписывается в экран %lux%lu: нужный масштаб "
+                      "%lu/16 x %lu/16 вне диапазона PPA [1/16, 256)",
+                 (unsigned long)srcW, (unsigned long)srcH,
+                 (unsigned long)fbW, (unsigned long)fbH,
+                 (unsigned long)sx16, (unsigned long)sy16);
+        return false;
+    }
+
+    // Добираем точное попадание в размер экрана там, где оно важно.
+    if (fit == JpegFit::FILL) {
+        sx16 = sy16 = refineScaleBoth(sx16, tgtX, srcW, tgtY, srcH);
+    } else if (fit == JpegFit::STRETCH) {
+        sx16 = refineScale(sx16, tgtX, srcW);
+        sy16 = refineScale(sy16, tgtY, srcH);
+    }
+
+    plan.rot      = rot;
+    plan.angle    = toPpaAngle(rot);
+    plan.swapped  = swapped;
+    plan.picW     = picW;
+    plan.picH     = picH;
+    plan.scaleX16 = sx16;
+    plan.scaleY16 = sy16;
+
+    solveAxis(sx16, tgtX, srcW, plan.blockW, plan.preW);
+    solveAxis(sy16, tgtY, srcH, plan.blockH, plan.preH);
+    plan.blockX = (srcW - plan.blockW) / 2;
+    plan.blockY = (srcH - plan.blockH) / 2;
+
+    plan.outW = swapped ? plan.preH : plan.preW;
+    plan.outH = swapped ? plan.preW : plan.preH;
+    if (plan.outW == 0 || plan.outH == 0 || plan.outW > fbW || plan.outH > fbH) {
+        ESP_LOGE(TAG, "Не удалось разместить кадр: выход %lux%lu при экране %lux%lu",
+                 (unsigned long)plan.outW, (unsigned long)plan.outH,
+                 (unsigned long)fbW, (unsigned long)fbH);
+        return false;
+    }
+    plan.outX = (fbW - plan.outW) / 2;
+    plan.outY = (fbH - plan.outH) / 2;
+
+    #ifdef JPEG_P4_LOG
+    ESP_LOGI(TAG, "План: src %lux%lu (буфер %lux%lu) rot %d fit %d -> scale %lu/16 x %lu/16, "
+                  "блок %lux%lu +%lu+%lu, на экране %lux%lu +%lu+%lu",
+             (unsigned long)srcW, (unsigned long)srcH,
+             (unsigned long)picW, (unsigned long)picH,
+             (int)rot, (int)fit,
+             (unsigned long)sx16, (unsigned long)sy16,
+             (unsigned long)plan.blockW, (unsigned long)plan.blockH,
+             (unsigned long)plan.blockX, (unsigned long)plan.blockY,
+             (unsigned long)plan.outW, (unsigned long)plan.outH,
+             (unsigned long)plan.outX, (unsigned long)plan.outY);
+    #endif
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Аппаратный вывод через PPA
+// ---------------------------------------------------------------------------
+
+void JPEG_P4::fillRect(uint16_t* fb, size_t fbBytes, uint32_t fbW, uint32_t fbH,
+                       uint32_t x, uint32_t y, uint32_t w, uint32_t h) {
+    if (w == 0 || h == 0) return;
+
+    if (m_ppaFill) {
+        const uint16_t c = m_cfg.letterboxColor;
+        ppa_fill_oper_config_t cfg{};
+        cfg.out.buffer         = fb;
+        cfg.out.buffer_size    = (uint32_t)fbBytes;
+        cfg.out.pic_w          = fbW;
+        cfg.out.pic_h          = fbH;
+        cfg.out.block_offset_x = x;
+        cfg.out.block_offset_y = y;
+        cfg.out.fill_cm        = PPA_FILL_COLOR_MODE_RGB565;
+        cfg.fill_block_w       = w;
+        cfg.fill_block_h       = h;
+        cfg.fill_argb_color.a  = 0xFF;
+        cfg.fill_argb_color.r  = (uint8_t)(((c >> 11) & 0x1F) << 3);
+        cfg.fill_argb_color.g  = (uint8_t)(((c >> 5)  & 0x3F) << 2);
+        cfg.fill_argb_color.b  = (uint8_t)(( c        & 0x1F) << 3);
+        cfg.mode               = PPA_TRANS_MODE_BLOCKING;
+
+        if (ppa_do_fill(m_ppaFill, &cfg) == ESP_OK) {
+            return;
+        }
+        if (!m_fillWarned) {
+            m_fillWarned = true;
+            ESP_LOGW(TAG, "PPA FILL не сработал — поля заливает CPU");
+        }
+    }
+
+    for (uint32_t row = y; row < y + h && row < fbH; ++row) {
+        uint16_t* p = fb + (size_t)row * fbW + x;
+        for (uint32_t i = 0; i < w; ++i) p[i] = m_cfg.letterboxColor;
+    }
+}
+
+void JPEG_P4::fillBars(uint16_t* fb, size_t fbBytes, uint32_t fbW, uint32_t fbH,
+                       const FramePlan& plan) {
+    const uint32_t x0 = plan.outX;
+    const uint32_t y0 = plan.outY;
+    const uint32_t x1 = x0 + plan.outW;
+    const uint32_t y1 = y0 + plan.outH;
+
+    fillRect(fb, fbBytes, fbW, fbH, 0,  0,  fbW,      y0);        // сверху
+    fillRect(fb, fbBytes, fbW, fbH, 0,  y1, fbW,      fbH - y1);  // снизу
+    fillRect(fb, fbBytes, fbW, fbH, 0,  y0, x0,       plan.outH); // слева
+    fillRect(fb, fbBytes, fbW, fbH, x1, y0, fbW - x1, plan.outH); // справа
+}
+
+bool JPEG_P4::presentViaPpa(const FramePlan& plan, uint16_t* fb, size_t fbBytes,
+                            uint32_t fbW, uint32_t fbH) {
+    // Иначе в полях останется предыдущий кадр.
+    if (plan.outW < fbW || plan.outH < fbH) {
+        fillBars(fb, fbBytes, fbW, fbH, plan);
+    }
+
+    // Один проход SRM: кроп входного блока + масштаб + поворот + укладка в экран.
+    ppa_srm_oper_config_t cfg{};
+    cfg.in.buffer         = m_decodeBuffer;
+    cfg.in.pic_w          = plan.picW;
+    cfg.in.pic_h          = plan.picH;
+    cfg.in.block_w        = plan.blockW;
+    cfg.in.block_h        = plan.blockH;
+    cfg.in.block_offset_x = plan.blockX;
+    cfg.in.block_offset_y = plan.blockY;
+    cfg.in.srm_cm         = PPA_SRM_COLOR_MODE_RGB565;
+
+    cfg.out.buffer         = fb;
+    cfg.out.buffer_size    = (uint32_t)fbBytes;
+    cfg.out.pic_w          = fbW;
+    cfg.out.pic_h          = fbH;
+    cfg.out.block_offset_x = plan.outX;
+    cfg.out.block_offset_y = plan.outY;
+    cfg.out.srm_cm         = PPA_SRM_COLOR_MODE_RGB565;
+
+    cfg.rotation_angle    = plan.angle;
+    // scale16 / 16 представим в float точно (знаменатель — степень двойки),
+    // поэтому драйвер восстановит те же int/frac, что мы посчитали.
+    cfg.scale_x           = (float)plan.scaleX16 / 16.0f;
+    cfg.scale_y           = (float)plan.scaleY16 / 16.0f;
+    cfg.alpha_update_mode = PPA_ALPHA_NO_CHANGE;
+    cfg.mode              = PPA_TRANS_MODE_BLOCKING;
+
+    esp_err_t err = ppa_do_scale_rotate_mirror(m_ppaSrm, &cfg);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "PPA SRM: %s", esp_err_to_name(err));
+        return false;
+    }
+    return true;
+}
+
+// ---------------------------------------------------------------------------
+// Программный запасной путь (если PPA недоступен)
+// ---------------------------------------------------------------------------
+
+bool JPEG_P4::ensureRotateBuffer() {
+    if (m_rotateBuffer) return true;
+    const size_t bytes = (size_t)m_tft->phys_width * m_tft->phys_height * sizeof(uint16_t);
+    m_rotateBuffer = (uint16_t*)heap_caps_aligned_alloc(
+        16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!m_rotateBuffer) {
+        ESP_LOGE(TAG, "Не удалось выделить буфер поворота (%u байт)", (unsigned)bytes);
+        m_rotateBufferSize = 0;
+        return false;
+    }
+    m_rotateBufferSize = bytes;
+    return true;
+}
+
+void JPEG_P4::rotateRgb565(const uint16_t* src, uint32_t srcW, uint32_t srcH,
+                           uint16_t* dst, uint32_t dstW, uint32_t dstH,
+                           int32_t dstX, int32_t dstY, Rotation rot) {
+    for (uint32_t y = 0; y < srcH; ++y) {
+        for (uint32_t x = 0; x < srcW; ++x) {
+            int32_t tx, ty;
+            switch (rot) {
+                case Rotation::DEGREE_90:                       // 90° по часовой
+                    tx = (int32_t)(srcH - 1 - y); ty = (int32_t)x; break;
+                case Rotation::DEGREE_180:
+                    tx = (int32_t)(srcW - 1 - x); ty = (int32_t)(srcH - 1 - y); break;
+                case Rotation::DEGREE_270:                      // 270° по часовой
+                    tx = (int32_t)y; ty = (int32_t)(srcW - 1 - x); break;
+                default:
+                    tx = (int32_t)x; ty = (int32_t)y; break;
+            }
+            const int32_t px = dstX + tx;
+            const int32_t py = dstY + ty;
+            if (px < 0 || py < 0 || (uint32_t)px >= dstW || (uint32_t)py >= dstH) continue;
+            dst[(size_t)py * dstW + px] = src[(size_t)y * srcW + x];
         }
     }
 }
 
-void JPEG_P4::scaleRgb565(const uint16_t* src, int srcW, int srcH,
-                          uint16_t* dst, int dstW, int dstH) {
-    const float xRatio = (float)srcW / (float)dstW;
-    const float yRatio = (float)srcH / (float)dstH;
-    for (int y = 0; y < dstH; ++y) {
-        int sy = (int)(y * yRatio);
+void JPEG_P4::scaleRgb565(const uint16_t* src, uint32_t srcStride,
+                          uint32_t srcW, uint32_t srcH,
+                          uint16_t* dst, uint32_t dstStride,
+                          uint32_t dstW, uint32_t dstH) {
+    if (!dstW || !dstH) return;
+
+    if (dstW == srcW && dstH == srcH && dstStride == srcStride) {
+        for (uint32_t y = 0; y < srcH; ++y) {
+            memcpy(dst + (size_t)y * dstStride, src + (size_t)y * srcStride,
+                   dstW * sizeof(uint16_t));
+        }
+        return;
+    }
+
+    // Ближайший сосед, целочисленно — как и раньше, но с учётом реального stride.
+    for (uint32_t y = 0; y < dstH; ++y) {
+        uint32_t sy = (uint32_t)((uint64_t)y * srcH / dstH);
         if (sy >= srcH) sy = srcH - 1;
-        for (int x = 0; x < dstW; ++x) {
-            int sx = (int)(x * xRatio);
+        const uint16_t* srow = src + (size_t)sy * srcStride;
+        uint16_t*       drow = dst + (size_t)y * dstStride;
+        for (uint32_t x = 0; x < dstW; ++x) {
+            uint32_t sx = (uint32_t)((uint64_t)x * srcW / dstW);
             if (sx >= srcW) sx = srcW - 1;
-            dst[y * dstW + x] = src[sy * srcW + sx];
+            drow[x] = srow[sx];
         }
     }
+}
+
+bool JPEG_P4::presentViaCpu(const FramePlan& plan, uint16_t* fb, uint32_t fbW, uint32_t fbH) {
+    const size_t fbBytes = (size_t)fbW * fbH * sizeof(uint16_t);
+    if (plan.outW < fbW || plan.outH < fbH) {
+        fillBars(fb, fbBytes, fbW, fbH, plan);
+    }
+
+    const uint16_t* src = (const uint16_t*)m_decodeBuffer +
+                          (size_t)plan.blockY * plan.picW + plan.blockX;
+
+    // Без поворота временный буфер не нужен — масштабируем сразу в нужное место экрана.
+    if (plan.rot == Rotation::DEGREE_0) {
+        scaleRgb565(src, plan.picW, plan.blockW, plan.blockH,
+                    fb + (size_t)plan.outY * fbW + plan.outX, fbW,
+                    plan.preW, plan.preH);
+        return true;
+    }
+
+    if (!ensureRotateBuffer()) return false;
+    if ((size_t)plan.preW * plan.preH * sizeof(uint16_t) > m_rotateBufferSize) {
+        ESP_LOGE(TAG, "Временный буфер мал: нужно %u, есть %u",
+                 (unsigned)(plan.preW * plan.preH * sizeof(uint16_t)),
+                 (unsigned)m_rotateBufferSize);
+        return false;
+    }
+
+    // 1) масштаб входного блока во временный буфер (в ориентации источника),
+    // 2) поворот и укладка прямо во фреймбуфер.
+    scaleRgb565(src, plan.picW, plan.blockW, plan.blockH,
+                m_rotateBuffer, plan.preW, plan.preW, plan.preH);
+    rotateRgb565(m_rotateBuffer, plan.preW, plan.preH,
+                 fb, fbW, fbH, (int32_t)plan.outX, (int32_t)plan.outY, plan.rot);
+    return true;
 }
 
 // ---------------------------------------------------------------------------
@@ -173,34 +600,39 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
         return false;
     }
 
-    const uint16_t fbW = m_tft->phys_width;
-    const uint16_t fbH = m_tft->phys_height;
+    const uint32_t fbW = m_tft->phys_width;
+    const uint32_t fbH = m_tft->phys_height;
+    const size_t   fbBytes = (size_t)fbW * fbH * sizeof(uint16_t);
+    const uint32_t srcW = headerInfo.width;
+    const uint32_t srcH = headerInfo.height;
 
-    const bool needRotate = forceRotate ||
-        (headerInfo.width == fbH && headerInfo.height == fbW);
-
-    
-    uint16_t outW = headerInfo.width;
-    uint16_t outH = headerInfo.height;
-    if (needRotate) {
-        outW = headerInfo.height;
-        outH = headerInfo.width;
-        
-        #ifdef JPEG_P4_LOG
-        ESP_LOGE(TAG, "Set ROtation 90 degree");
-        #endif
+    // Поворот: явная просьба -> настройка -> автоопределение по ориентации.
+    Rotation rot = m_cfg.rotation;
+    if (forceRotate) {
+        rot = Rotation::DEGREE_90;
+    } else if (m_cfg.autoRotate && rot == Rotation::DEGREE_0 &&
+               (srcW > srcH) != (fbW > fbH)) {
+        // Ориентация кадра не совпадает с ориентацией экрана — без поворота картинка
+        // заняла бы лишь часть экрана. Квадратные кадры (srcW == srcH) не трогаем.
+        rot = Rotation::DEGREE_90;
     }
 
-    const size_t paddedW = ((size_t)outW + 15) & ~15u;
-    const size_t paddedH = ((size_t)outH + 15) & ~15u;
-    const size_t requiredSize = paddedW * paddedH * sizeof(uint16_t);
+    // Быстрый путь: кадр уже ровно по размеру экрана и не требует обработки —
+    // декодируем сразу во фреймбуфер, без единого копирования.
+    const bool directToFb = (rot == Rotation::DEGREE_0 && srcW == fbW && srcH == fbH &&
+                             (srcW % 16) == 0 && (srcH % 16) == 0);
 
-    // Защита от переполнения персистентного буфера.
-    if (requiredSize > m_decodeBufferSize) {
-        ESP_LOGE(TAG, "Кадр слишком большой: нужно %u байт, буфер %u байт",
-                 (unsigned)requiredSize, (unsigned)m_decodeBufferSize);
+    // Верхняя оценка размера выхода декодера (MCU не бывает крупнее 16).
+    // В случае directToFb она равна fbBytes, так что одной проверки хватает на оба пути.
+    // Аппаратный декодер не умеет уменьшать кадр, поэтому буфер обязан вмещать
+    // изображение полного разрешения — доращиваем его при необходимости.
+    const size_t requiredSize = (size_t)alignUp(srcW, 16) * alignUp(srcH, 16) * sizeof(uint16_t);
+    if (!ensureDecodeBuffer(requiredSize)) {
         return false;
     }
+
+    uint8_t* outBuf = directToFb ? (uint8_t*)m_tft->get_framebuffer() : m_decodeBuffer;
+    size_t   outCap = directToFb ? fbBytes : m_decodeBufferSize;
 
     jpeg_decode_cfg_t decodeCfg = {
         .output_format = JPEG_DECODE_OUT_FORMAT_RGB565,
@@ -208,24 +640,16 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
         .conv_std      = JPEG_YUV_RGB_CONV_STD_BT601,
     };
 
-    const bool exactFit = (headerInfo.width == fbW && headerInfo.height == fbH && !needRotate);
-    bool directToFb = exactFit && (fbW % 16 == 0) && (fbH % 16 == 0);
-
-    uint8_t* outBuf = directToFb ? (uint8_t*)m_tft->get_framebuffer() : m_decodeBuffer;
-    size_t   outCap = directToFb ? (size_t)fbW * fbH * sizeof(uint16_t) : m_decodeBufferSize;
-
-
-
-    // Декодируем в ПЕРСИСТЕНТНЫЙ буфер.
     uint64_t t0 = esp_timer_get_time();
     uint32_t outSize = 0;
     esp_err_t ret = jpeg_decoder_process(m_decoder, &decodeCfg,
                                         jpegData, jpegSize,
                                         outBuf, outCap, &outSize);
 
+    bool decodedToFb = directToFb;
     if (ret != ESP_OK && directToFb) {
         // Аппаратный декодер не принял фреймбуфер — откат на буфер декодера.
-        directToFb = false;
+        decodedToFb = false;
         ret = jpeg_decoder_process(m_decoder, &decodeCfg,
                                 jpegData, jpegSize,
                                 m_decodeBuffer, m_decodeBufferSize, &outSize);
@@ -240,54 +664,32 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
              (esp_timer_get_time() - t0) / 1000.0f, (unsigned long)outSize);
     #endif
 
-    uint16_t* fb = (uint16_t*)m_tft->get_framebuffer();
-
-    if (!directToFb) {
-        t0 = esp_timer_get_time();
-        if (exactFit) {
-            memcpy(fb, m_decodeBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
-        } else if (needRotate) {
-            // Поворот 90° в персистентный буфер, затем центрирование.
-            rotateRgb565_90cw((const uint16_t*)m_decodeBuffer,
-                            headerInfo.width, headerInfo.height,
-                            m_rotateBuffer, fbW, fbH);
-
-            const int offsetX = (fbW > outW) ? (fbW - outW) / 2 : 0;
-            const int offsetY = (fbH > outH) ? (fbH - outH) / 2 : 0;
-            for (int y = 0; y < outH && (y + offsetY) < fbH; ++y) {
-                uint16_t* srcRow = m_rotateBuffer + (size_t)y * fbW;
-                uint16_t* dstRow = fb + (size_t)(y + offsetY) * fbW + offsetX;
-                const size_t copyW =
-                    (outW + offsetX <= fbW) ? outW : (fbW - offsetX);
-                if (copyW > 0) {
-                    memcpy(dstRow, srcRow + offsetX, copyW * sizeof(uint16_t));
-                }
-            }
-
-        } else {
-            // Масштабирование / центрирование.
-            const int offsetX = (fbW > headerInfo.width)  ? (fbW - headerInfo.width)  / 2 : 0;
-            const int offsetY = (fbH > headerInfo.height) ? (fbH - headerInfo.height) / 2 : 0;
-
-            if (headerInfo.width <= fbW && headerInfo.height <= fbH) {
-                // Кадр меньше экрана — центрируем.
-                for (int y = 0; y < headerInfo.height && (y + offsetY) < fbH; ++y) {
-                    const uint16_t* srcRow =
-                        (const uint16_t*)m_decodeBuffer + (size_t)y * headerInfo.width;
-                    uint16_t* dstRow = fb + (size_t)(y + offsetY) * fbW + offsetX;
-                    memcpy(dstRow, srcRow, headerInfo.width * sizeof(uint16_t));
-                }
-            } else {
-                // Кадр больше экрана — масштабируем, используя буфер поворота как временный.
-                scaleRgb565((const uint16_t*)m_decodeBuffer,
-                            headerInfo.width, headerInfo.height,
-                            m_rotateBuffer, fbW, fbH);
-                memcpy(fb, m_rotateBuffer, (size_t)fbW * fbH * sizeof(uint16_t));
-            }
-        }
+    if (decodedToFb) {
+        // ВАЖНО: буферы НЕ освобождаем — только в deinit().
+        m_tft->show();
+        return true;
     }
+
+    uint32_t picW = 0, picH = 0;
+    resolveDecodedSize(headerInfo, outSize, sizeof(uint16_t), picW, picH);
+
+    FramePlan plan;
+    if (!buildPlan(headerInfo, picW, picH, rot, m_cfg.fit, fbW, fbH, plan)) {
+        return false;
+    }
+
+    t0 = esp_timer_get_time();
+    uint16_t* fb = (uint16_t*)m_tft->get_framebuffer();
+    const bool ok = (m_ppaSrm && m_cfg.usePpa)
+                        ? presentViaPpa(plan, fb, fbBytes, fbW, fbH)
+                        : presentViaCpu(plan, fb, fbW, fbH);
+    if (!ok) {
+        return false;
+    }
+
     #ifdef JPEG_P4_LOG
-    ESP_LOGI(TAG, "Обработка: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+    ESP_LOGI(TAG, "Обработка (%s): %.1f мс", m_ppaSrm ? "PPA" : "CPU",
+             (esp_timer_get_time() - t0) / 1000.0f);
     #endif
 
     // ВАЖНО: буферы НЕ освобождаем — только в deinit().
@@ -492,11 +894,11 @@ size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
     static const uint8_t NSLOTS = 3;
     AviSlot slots[NSLOTS] = {};
     AviReadCtx ctx{};
-    ctx.f = f;  
-    ctx.pos = bodyStart;  
+    ctx.f = f;
+    ctx.pos = bodyStart;
     ctx.end = bodyEnd;
-    ctx.slots = slots;  
-    ctx.nSlots = NSLOTS;  
+    ctx.slots = slots;
+    ctx.nSlots = NSLOTS;
     ctx.stop = false;
     ctx.fillSem = xSemaphoreCreateCounting(NSLOTS, 0);
     ctx.freeSem = xSemaphoreCreateCounting(NSLOTS, NSLOTS);
@@ -570,7 +972,7 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
     do {
         FILE* f = fopen(path, "rb");
         if (!f) { ESP_LOGE(TAG, "не открыть %s", path); break; }
-        if (ioBuf) setvbuf(f, (char*)ioBuf, _IOFBF, IOBUF_SZ); 
+        if (ioBuf) setvbuf(f, (char*)ioBuf, _IOFBF, IOBUF_SZ);
 
         char tag[4];
         uint32_t uspFrame = 40000;              // запасные 25 fps

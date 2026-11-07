@@ -59,12 +59,12 @@ extern "C" void app_main(void) {
     //SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     
     if (sd.mount() == ESP_OK) {
-        sd.list_files("/sdcard/video");
+        sd.list_files("/sdcard/jpeg");
         //sd.unmount();
     }
 
-    //test::gallery(tft, sd);
-    test::video(tft, sd);
+    test::gallery(tft, sd);
+    //test::video(tft, sd);
     //xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
 
     //test::touch(tft, main_i2c_bus.handle());

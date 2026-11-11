@@ -46,6 +46,9 @@ void ST7701_MPI::backlight_set(int percent) {
 }
 
 void ST7701_MPI::init(){
+
+    if (panel_handle) { ESP_LOGW(TAG, "already initialized, skip"); return; }
+    
     ESP_LOGI(TAG, "STEP 0: LDO3 for D-PHY");
     esp_ldo_channel_handle_t ldo_mipi = NULL;
     esp_ldo_channel_config_t ldo_cfg = {

@@ -7,23 +7,38 @@ static const char* TAG = "I2CBus";
 I2CBus::~I2CBus() { deinit(); }
 
 esp_err_t I2CBus::init(const Config& cfg) {
-    if (bus_) return ESP_OK;                       // уже создана
+    if (bus_) return ESP_OK;
     cfg_ = cfg;
+
+    // Тихо спросить, занят ли порт (esp_video могла стартовать раньше):
+    // i2c_master_get_bus_handle() на пустом порту кричит ERROR внутри драйвера.
+    esp_log_level_set("i2c.master", ESP_LOG_NONE);
+    const bool occupied = (i2c_master_get_bus_handle(cfg_.port, &bus_) == ESP_OK) && bus_;
+    esp_log_level_set("i2c.master", ESP_LOG_INFO);        // дефолтный уровень драйвера
+
+    if (occupied) {
+        adopted_ = true;
+        ESP_LOGW(TAG, "port=%d already owned (esp_video sccb), handle adopted", (int)cfg_.port);
+        return ESP_OK;
+    }
+
     i2c_master_bus_config_t c = {};
-    c.i2c_port      = cfg_.port;
-    c.sda_io_num    = cfg_.sda;
-    c.scl_io_num    = cfg_.scl;
-    c.clk_source    = I2C_CLK_SRC_DEFAULT;
+    c.i2c_port          = cfg_.port;
+    c.sda_io_num        = cfg_.sda;
+    c.scl_io_num        = cfg_.scl;
+    c.clk_source        = I2C_CLK_SRC_DEFAULT;
     c.glitch_ignore_cnt = cfg_.glitch;
     c.flags.enable_internal_pullup = cfg_.pullups;
     ESP_RETURN_ON_ERROR(i2c_new_master_bus(&c, &bus_), TAG, "port=%d", (int)cfg_.port);
-    ESP_LOGI(TAG, "shared bus ready: port=%d, sda=%d, scl=%d",
+    adopted_ = false;
+    ESP_LOGI(TAG, "shared bus ready: port=%d, sda=%d, scl=%d (owner)",
              (int)cfg_.port, (int)cfg_.sda, (int)cfg_.scl);
     return ESP_OK;
 }
 
 void I2CBus::deinit() {
-    if (bus_) { i2c_del_master_bus(bus_); bus_ = nullptr; }
+    if (bus_ && !adopted_) i2c_del_master_bus(bus_);   // чужую шину не удаляем!
+    bus_ = nullptr; adopted_ = false;
 }
 
 esp_err_t I2CBus::add_device(uint16_t addr, uint32_t scl_hz, i2c_master_dev_handle_t* out) const {

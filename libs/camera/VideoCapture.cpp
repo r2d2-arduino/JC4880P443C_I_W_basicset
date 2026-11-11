@@ -1,0 +1,201 @@
+#include "VideoCapture.h"
+#include "esp_log.h"
+#include "esp_cache.h"
+#include "esp_video_init.h"
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/ioctl.h>
+#include <linux/videodev2.h>
+#include <unistd.h>
+#include <errno.h>
+
+#include <dirent.h>
+
+#ifndef MAP_FAILED
+#define MAP_FAILED ((void *) -1)
+#endif
+
+static const char* TAG = "VideoCapture";
+
+esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
+    ESP_LOGI(TAG, "Initializing esp_video for OV02C10...");
+
+    esp_video_init_csi_config_t csi_config = {};
+    if (ext_i2c) {
+        csi_config.sccb_config.init_sccb  = false;     // шину создали не мы
+        csi_config.sccb_config.i2c_handle = ext_i2c;   // пользуемся чужой
+    } else {
+        csi_config.sccb_config.init_sccb = true;
+        csi_config.sccb_config.i2c_config.port    = 1;
+        csi_config.sccb_config.i2c_config.scl_pin = GPIO_NUM_8;
+        csi_config.sccb_config.i2c_config.sda_pin = GPIO_NUM_7;
+    }
+    csi_config.sccb_config.freq = 100000;
+    csi_config.reset_pin = GPIO_NUM_NC;
+    csi_config.pwdn_pin = GPIO_NUM_NC;
+
+    esp_video_init_config_t cam_config = {};
+    cam_config.csi = &csi_config;
+
+    esp_err_t err = esp_video_init(&cam_config);
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "esp_video_init failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    ESP_LOGI(TAG, "esp_video initialized successfully");
+
+    // после esp_video_init():
+    const char* paths[] = {"/dev/video0","/dev/video1","/dev/video2","/dev/video10","/dev/video20"};
+    // в классе: uint32_t pixfmt_ = 0;  +  uint32_t pixfmt() const { return pixfmt_; }
+    for (const char* p : paths) {
+        int fd = open(p, O_RDWR);
+        if (fd < 0) continue;
+
+        // Читаем текущий формат узла
+        struct v4l2_format fmt{}; 
+        fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        ioctl(fd, VIDIOC_G_FMT, &fmt);
+
+        // Пробуем установить RGB565
+        fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_RGB565;
+        
+        if (ioctl(fd, VIDIOC_S_FMT, &fmt) == 0) {
+            // === УСПЕХ === S_FMT принял RGB565
+            rgb565_accepted_ = true;
+            ESP_LOGI(TAG, "%s: RGB565 accepted", p);
+        } else {
+            // === НЕУДАЧА === S_FMT отклонил RGB565 (errno=22 например)
+            rgb565_accepted_ = false;  // ВАЖНО: при неудаче ставим false!
+            ESP_LOGW(TAG, "%s: RGB565 rejected (errno=%d) - fallback to default", p, errno);
+            ioctl(fd, VIDIOC_G_FMT, &fmt);  // читаем дефолтный формат обратно
+        }
+
+        fd_ = fd;
+        pixfmt_ = fmt.fmt.pix.pixelformat;  // либо RGB565, либо дефолт (BA81/BG10)
+        break;
+    }
+
+    if (fd_ < 0) return ESP_ERR_NOT_FOUND;
+
+    struct v4l2_format fmt{};
+    fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    ioctl(fd_, VIDIOC_G_FMT, &fmt);
+    width_  = fmt.fmt.pix.width;
+    height_ = fmt.fmt.pix.height;
+    pixfmt_ = fmt.fmt.pix.pixelformat;
+
+    if (pixfmt_ == V4L2_PIX_FMT_RGB565) {
+        frame_size_ = (size_t)width_ * height_ * 2;
+        is_raw10_16bit_ = false;
+    } else if (pixfmt_ == V4L2_PIX_FMT_SBGGR10 || pixfmt_ == V4L2_PIX_FMT_SBGGR8) {
+        // Драйвер может отдавать RAW10 в 16-битном контейнере (2 байта на пиксель)
+        // или в packed формате (1.25 байта на пиксель)
+        // Проверяем по фактическому bytesused после первого grab
+        frame_size_ = (size_t)width_ * height_ * 2;  // предполагаем 16-bit container
+        is_raw10_16bit_ = true;  // пометим для коррекции в grab_frame
+    } else {
+        frame_size_ = (size_t)width_ * height_;
+    }
+
+    ESP_LOGI(TAG, "final: %dx%d size=%zu", width_, height_, frame_size_);
+    // далее REQBUFS/mmap/QBUF/STREAMON как было
+
+
+    struct v4l2_requestbuffers req = {};
+    req.count = num_buffers_;
+    req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    req.memory = V4L2_MEMORY_MMAP;
+    
+    if (ioctl(fd_, VIDIOC_REQBUFS, &req) != 0) {
+        ESP_LOGE(TAG, "VIDIOC_REQBUFS failed: %d", errno);
+        close(fd_);
+        fd_ = -1;
+        return ESP_FAIL;
+    }
+
+    for (int i = 0; i < num_buffers_; ++i) {
+        struct v4l2_buffer buf = {};
+        buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        buf.memory = V4L2_MEMORY_MMAP;
+        buf.index = i;
+
+        if (ioctl(fd_, VIDIOC_QUERYBUF, &buf) != 0) {
+            ESP_LOGE(TAG, "VIDIOC_QUERYBUF failed for buf %d: %d", i, errno);
+            close(fd_);
+            fd_ = -1;
+            return ESP_FAIL;
+        }
+
+        frame_buffers_[i] = (uint8_t*)mmap(NULL, buf.length, PROT_READ | PROT_WRITE, 
+                                           MAP_SHARED, fd_, buf.m.offset);
+        if (frame_buffers_[i] == MAP_FAILED) {
+            ESP_LOGE(TAG, "mmap failed for buf %d: %d", i, errno);
+            close(fd_);
+            fd_ = -1;
+            return ESP_FAIL;
+        }
+
+        if (ioctl(fd_, VIDIOC_QBUF, &buf) != 0) {
+            ESP_LOGE(TAG, "VIDIOC_QBUF failed for buf %d: %d", i, errno);
+            close(fd_);
+            fd_ = -1;
+            return ESP_FAIL;
+        }
+    }
+
+    int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (ioctl(fd_, VIDIOC_STREAMON, &type) != 0) {
+        ESP_LOGE(TAG, "VIDIOC_STREAMON failed: %d", errno);
+        close(fd_);
+        fd_ = -1;
+        return ESP_FAIL;
+    }
+
+    ESP_LOGI(TAG, "Video streaming started with %d buffers", num_buffers_);
+    return ESP_OK;
+}
+
+esp_err_t VideoCapture::grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, uint32_t timeout_ms) {
+    if (fd_ < 0) return ESP_ERR_INVALID_STATE;
+    
+    struct v4l2_buffer buf = {};
+    buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buf.memory = V4L2_MEMORY_MMAP;
+    
+    if (ioctl(fd_, VIDIOC_DQBUF, &buf) != 0) {
+        if (errno == EAGAIN) return ESP_ERR_TIMEOUT;
+        ESP_LOGE(TAG, "VIDIOC_DQBUF failed: %d", errno);
+        return ESP_FAIL;
+    }
+    
+    esp_cache_msync(frame_buffers_[buf.index], buf.bytesused,
+                    ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+    
+    // Определяем формат по фактическому bytesused
+    if      (buf.bytesused == (size_t)width_ * height_)        pixfmt_ = V4L2_PIX_FMT_SBGGR8;
+    else if (buf.bytesused == (size_t)width_ * height_ * 5/4)  pixfmt_ = V4L2_PIX_FMT_SBGGR10P;
+    else if (buf.bytesused == (size_t)width_ * height_ * 2)    pixfmt_ = V4L2_PIX_FMT_RGB565;
+    
+    size_t copy_size = (buf.bytesused > 0 && buf.bytesused < buffer_size) ? buf.bytesused : buffer_size;
+    memcpy(rgb565_buffer, frame_buffers_[buf.index], copy_size);
+    
+    if (ioctl(fd_, VIDIOC_QBUF, &buf) != 0) {
+        ESP_LOGW(TAG, "VIDIOC_QBUF failed: %d", errno);
+    }
+    
+    return ESP_OK;
+}
+
+void VideoCapture::deinit() {
+    if (fd_ >= 0) {
+        int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        ioctl(fd_, VIDIOC_STREAMOFF, &type);
+        for (int i = 0; i < num_buffers_; ++i) {
+            if (frame_buffers_[i] && frame_buffers_[i] != MAP_FAILED) {
+                munmap(frame_buffers_[i], frame_size_);
+            }
+        }
+        close(fd_);
+        fd_ = -1;
+    }
+}

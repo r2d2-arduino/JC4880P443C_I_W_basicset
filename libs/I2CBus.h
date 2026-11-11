@@ -23,6 +23,9 @@ public:
     I2CBus(const I2CBus&) = delete;
     I2CBus& operator=(const I2CBus&) = delete;
 
+    bool adopted() const { return adopted_; }
+
+
     esp_err_t init(const Config& cfg);   // идемпотентно: повторный вызов = ESP_OK
     void      deinit();                       // зовёт только владелец
 
@@ -38,6 +41,7 @@ public:
     static I2CBus& instance();   // для кода, куда параметр не передать (C‑колбэки)
 
 private:
+    bool adopted_ = false;
     Config cfg_{};
     i2c_master_bus_handle_t bus_ = nullptr;
 };

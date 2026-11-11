@@ -3,6 +3,8 @@ idf_component_register(
         "../libs/sdcard/SD_FS.cpp" "../libs/sdcard/SD_MMC.cpp"
         "../libs/audio/AudioPlayer.cpp" "../libs/audio/Mp3Decoder.cpp" "../libs/audio/WavDecoder.cpp" "../libs/audio/I2cCodecCtrl.cpp"
         "../libs/JPEG_P4.cpp"
+        "../libs/camera/PreviewConverter.cpp"
+        "../libs/camera/VideoCapture.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
         esp_lcd 
@@ -16,4 +18,6 @@ idf_component_register(
         #SDMMC reqs
         fatfs sdmmc esp_driver_sdmmc esp_driver_gpio
         esp_codec_dev
+        #Camera
+        esp_driver_cam esp_psram
 )

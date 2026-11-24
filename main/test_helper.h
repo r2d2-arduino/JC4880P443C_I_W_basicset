@@ -12,5 +12,8 @@ namespace test {
     void touch(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle);
     void gallery(ST7701_MPI_FB<16>& tft, SD_MMC& sd);
     void video(ST7701_MPI_FB<16>& tft, SD_MMC& sd);
-    void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle);   // превью OV02C10, не возвращает
+    void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle,
+                SD_MMC* sd = nullptr);   // превью OV02C10, не возвращает;
+                                         // sd != nullptr — один тестовый снимок
+                                         // в /sdcard/photos на первом кадре
 }

@@ -10,6 +10,8 @@
 #include "../images/mount480x800.h"
 #include "../libs/I2CBus.h"
 #include "test_helper.h"
+#include "esp_timer.h"   // если ещё не подключён (esp_timer_get_time)
+
 
 static I2CBus main_i2c_bus;
 static AudioPlayer player;
@@ -27,7 +29,8 @@ void audio_task(void* pvParameters) {
 }
 
 
-#include "esp_timer.h"   // если ещё не подключён (esp_timer_get_time)
+
+
 
 extern "C" void app_main(void) {
 
@@ -71,7 +74,11 @@ extern "C" void app_main(void) {
     
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
 
-    test::camera(tft, main_i2c_bus.handle());   // превью с камеры, не возвращает
+    // SD-карта — для тестового снимка камеры (и режимов gallery/video)
+    SD_MMC* sd_ok = (sd.mount() == ESP_OK) ? &sd : nullptr;
+    if (!sd_ok) ESP_LOGE("MAIN", "SD mount failed — снимок сохранён не будет");
+
+    test::camera(tft, main_i2c_bus.handle(), sd_ok);   // превью + один снимок в /sdcard/photos
 
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }

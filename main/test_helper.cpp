@@ -158,7 +158,7 @@ namespace test {
 
     }
 
-    void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle) {
+    void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle, SD_MMC* sd) {
         uint16_t* fb = (uint16_t*)tft.get_framebuffer();
         ESP_LOGI("CAM", "fb align: %u", (unsigned)((uintptr_t)fb % 64));   // ждём не 0
 
@@ -200,6 +200,7 @@ namespace test {
 
         static int64_t tg = 0, ts = 0, th = 0;
         static uint32_t nn = 0;
+        bool snapshot_done = false;   // один тестовый снимок за запуск
 
         while (true) {
             int64_t t0 = esp_timer_get_time();
@@ -223,6 +224,18 @@ namespace test {
                 } else if (f.pixfmt == V4L2_PIX_FMT_SBGGR8) {
                     cam.sync_frame(f);
                     conv.convert_letterbox(f.data, fb);
+                }
+                // --- Тестовый снимок: на первом RGB565-кадре сохранить JPEG в /sdcard/photos ---
+                if (!snapshot_done && sd && sd->is_mounted() &&
+                    f.pixfmt == V4L2_PIX_FMT_RGB565) {
+                    snapshot_done = true;
+                    mkdir("/sdcard/photos", 0755);   // если уже есть — EEXIST, игнорируем
+                    const int next = (int)sd->get_file_list("/sdcard/photos", ".jpg").size() + 1;
+                    char path[64];
+                    std::snprintf(path, sizeof(path), "/sdcard/photos/IMG_%04d.jpg", next);
+                    // энкодер читает буфер V4L2 напрямую через DMA (zero-copy, без msync)
+                    JPEG_P4::encodeRgb565ToJpegFile((const uint16_t*)f.data,
+                                                    cam.width(), cam.height(), path);
                 }
                 cam.release_frame(f);
                 int64_t t2 = esp_timer_get_time();

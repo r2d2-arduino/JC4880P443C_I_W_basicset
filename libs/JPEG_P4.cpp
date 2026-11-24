@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstring>
 #include <cstdio>
+#include <cerrno>
 #include "esp_log.h"
 #include "esp_heap_caps.h"
 #include "esp_cache.h"
@@ -1038,4 +1039,75 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
     if (ioBuf) heap_caps_free(ioBuf);
     ESP_LOGI(TAG, "AVI: показано кадров %u", (unsigned)totalShown);
     return totalShown;
+}
+
+// ---------------------------------------------------------------------------
+// Аппаратное кодирование RGB565 -> JPEG-файл (энкодер P4)
+// ---------------------------------------------------------------------------
+bool JPEG_P4::encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int height,
+                                     const char* path, uint8_t quality, bool pixelReverse) {
+    if (!rgb565 || width <= 0 || height <= 0 || !path) {
+        ESP_LOGE(TAG, "encodeRgb565ToJpegFile: неверные аргументы");
+        return false;
+    }
+
+    jpeg_encoder_handle_t enc = nullptr;
+    jpeg_encode_engine_cfg_t engCfg = {
+        .intr_priority = 0,
+        .timeout_ms    = 1000,
+    };
+    esp_err_t ret = jpeg_new_encoder_engine(&engCfg, &enc);
+    if (ret != ESP_OK) {
+        ESP_LOGE(TAG, "Не удалось создать энкодер: %s", esp_err_to_name(ret));
+        return false;
+    }
+
+    // Выходной буфер с запасом (худший случай ~ размер исходного кадра).
+    // Выравнивание под кэш-линию обеспечивает сам аллокатор.
+    const size_t inSize = (size_t)width * height * sizeof(uint16_t);
+    jpeg_encode_memory_alloc_cfg_t memCfg = {
+        .buffer_direction = JPEG_ENC_ALLOC_OUTPUT_BUFFER,
+    };
+    size_t bsSize = 0;
+    uint8_t* bs = (uint8_t*)jpeg_alloc_encoder_mem(inSize, &memCfg, &bsSize);
+    if (!bs) {
+        ESP_LOGE(TAG, "Нет памяти под битстрим JPEG (%u байт)", (unsigned)inSize);
+        jpeg_del_encoder_engine(enc);
+        return false;
+    }
+
+    jpeg_encode_cfg_t cfg = {
+        .height        = (uint32_t)height,
+        .width         = (uint32_t)width,
+        .src_type      = JPEG_ENCODE_IN_FORMAT_RGB565,
+        .sub_sample    = JPEG_DOWN_SAMPLING_YUV420,
+        .image_quality = quality,
+        .pixel_reverse = pixelReverse,
+    };
+
+    uint32_t jpegSize = 0;
+    const int64_t t0 = esp_timer_get_time();
+    ret = jpeg_encoder_process(enc, &cfg, (const uint8_t*)rgb565, inSize,
+                               bs, bsSize, &jpegSize);
+
+    bool ok = false;
+    if (ret == ESP_OK) {
+        FILE* f = fopen(path, "wb");
+        if (f) {
+            ok = (fwrite(bs, 1, jpegSize, f) == jpegSize);
+            fclose(f);
+        } else {
+            ESP_LOGE(TAG, "fopen(%s) не удался: errno=%d", path, errno);
+        }
+        ESP_LOGI(TAG, "JPEG %dx%d q=%u: %u байт за %.1f мс -> %s%s",
+                 width, height, quality, (unsigned)jpegSize,
+                 (esp_timer_get_time() - t0) / 1000.0, path,
+                 ok ? "" : " (ОШИБКА ЗАПИСИ)");
+    } else {
+        ESP_LOGE(TAG, "jpeg_encoder_process: %s", esp_err_to_name(ret));
+    }
+
+    heap_caps_free(bs);
+    jpeg_del_encoder_engine(enc);
+    return ok;
 }

@@ -4,6 +4,7 @@
 #include <cstdint>
 
 #include "driver/jpeg_decode.h"
+#include "driver/jpeg_encode.h"
 #include "driver/ppa.h"
 #include "ST7701_MPI_FB.h"
 //#define JPEG_P4_LOG 1
@@ -121,6 +122,16 @@ public:
 /** Проиграть AVI (MJPEG) с SD-карты. Возвращает число показанных кадров. */
     size_t playAviFile(const char* path,  bool loop = false,
                     size_t maxFrames = 0, bool forceRotate = false);
+
+    /** Закодировать кадр RGB565 в JPEG-файл аппаратным энкодером P4.
+     *  Статический: привязка объекта к дисплею и init() НЕ нужны — движок
+     *  энкодера создаётся и уничтожается внутри вызова.
+     *  Входной буфер может быть невыровненным (драйвер сам делает msync),
+     *  выходной выделяется через jpeg_alloc_encoder_mem.
+     *  pixelReverse — поменять R/B местами, если цвета на фото инвертированы. */
+    static bool encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int height,
+                                       const char* path, uint8_t quality = 90,
+                                       bool pixelReverse = false);
 
     // --- приватная секция ---
 private:

@@ -1,7 +1,34 @@
 #include "PreviewConverter.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include <cstring>
 #include <algorithm>
+
+static const char* TAG = "PreviewConverter";
+
+void PreviewConverter::raw10x16_to_raw8(const uint16_t* src, uint8_t* dst, size_t n) {
+    static int shift = -1;
+    static bool first_call = true;
+
+    if (first_call) {
+        first_call = false;
+        ESP_LOGI(TAG, "raw10x16_to_raw8 called: n=%zu, src=%p, dst=%p", n, src, dst);
+        uint16_t mx = 0;
+        for (size_t i = 0; i < 4096 && i < n; ++i) if (src[i] > mx) mx = src[i];
+        shift = (mx > 1023) ? 8 : 2;
+        ESP_LOGI(TAG, "raw10 probe: max=%u -> shift=%d", mx, shift);
+    }
+
+    for (size_t i = 0; i < n; ++i) {
+        dst[i] = (uint8_t)(src[i] >> shift);
+    }
+}
+
+void PreviewConverter::raw10packed_to_raw8(const uint8_t* s, uint8_t* d, size_t npix) {
+    for (size_t i = 0, j = 0; i + 3 < npix; i += 4, j += 5) {   // MIPI RAW10: 4 px = 5 байт
+        d[i] = s[j]; d[i+1] = s[j+1]; d[i+2] = s[j+2]; d[i+3] = s[j+3];  // старшие 8 бит
+    }
+}
 
 static inline uint8_t color_id(BayerPhase ph, int x, int y) {   // 0=R 1=G 2=B
     static const uint8_t tab[4][4] = {

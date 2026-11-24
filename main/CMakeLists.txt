@@ -4,6 +4,7 @@ idf_component_register(
         "../libs/audio/AudioPlayer.cpp" "../libs/audio/Mp3Decoder.cpp" "../libs/audio/WavDecoder.cpp" "../libs/audio/I2cCodecCtrl.cpp"
         "../libs/JPEG_P4.cpp"
         "../libs/camera/PreviewConverter.cpp"
+        "../libs/camera/PreviewScaler.cpp"
         "../libs/camera/VideoCapture.cpp"
     INCLUDE_DIRS "."
     REQUIRES 

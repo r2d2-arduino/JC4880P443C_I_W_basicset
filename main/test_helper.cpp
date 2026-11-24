@@ -11,6 +11,35 @@
 // Если esp_lcd_touch используется внутри test_touch, убедитесь, что он подключен:
 #include "../libs/JPEG_P4.h"
 
+#include <linux/videodev2.h>
+#include "../libs/camera/VideoCapture.h"
+#include "../libs/camera/PreviewConverter.h"
+#include "../libs/camera/PreviewScaler.h"
+#include "../libs/camera/PpaScaler.h"
+
+namespace {
+    #define PREVIEW_PPA 1       // 1 = аппаратный масштаб PPA SRM (zero-copy), 0 = софт-масштаб CPU
+    #define PREVIEW_BILINEAR 1  // только для PREVIEW_PPA=0: 0 = nearest (быстрее, WB отдельным проходом)
+
+    VideoCapture cam;
+    PreviewConverter conv;
+    PreviewScaler scaler;
+    PpaScaler ppa;
+
+    void fps_tick() {
+        static uint32_t fcnt = 0;      // static = состояние живёт между вызовами
+        static int64_t  t0   = 0;
+        if (t0 == 0) t0 = esp_timer_get_time();
+        if (++fcnt >= 60) {            // окно 60 кадров ≈ 2 с при 30 fps
+            int64_t dt = esp_timer_get_time() - t0;          // микросекунды
+            ESP_LOGI("CAM", "fps=%.1f, avg frame=%.1f ms",
+                     fcnt * 1e6 / (double)dt, dt / 1000.0 / fcnt);
+            fcnt = 0;
+            t0 = esp_timer_get_time();
+        }
+    }
+}
+
 
 namespace test {
 
@@ -121,5 +150,78 @@ namespace test {
             break;
         }
 
+    }
+
+    void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle) {
+        uint16_t* fb = (uint16_t*)tft.get_framebuffer();
+        ESP_LOGI("CAM", "fb align: %u", (unsigned)((uintptr_t)fb % 64));   // ждём не 0
+
+        ESP_ERROR_CHECK(cam.init(i2c_handle));
+        ESP_LOGI("CAM", "Camera: %dx%d", cam.width(), cam.height());
+
+        const size_t fb_bytes = (size_t)LCD_H_RES * LCD_V_RES * sizeof(uint16_t);
+
+    #if PREVIEW_PPA
+        ESP_ERROR_CHECK(ppa.init(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES));
+        ppa.set_wb(PpaWb{408, 230, 408});
+    #else
+        scaler.configure(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES);
+        scaler.set_bilinear(PREVIEW_BILINEAR);
+    #endif
+
+        conv.configure_letterbox(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES,
+                             BAYER_BGGR, Awb{1.8f, 1.0f, 1.5f});
+
+        // raw8 нужен только для RAW10 в 16-битном контейнере (zero-copy: буфер под
+        // целый кадр RGB565 больше не выделяем — PPA/CPU работают прямо из буфера V4L2)
+        uint8_t* raw8 = nullptr;
+        if (cam.pixfmt() == V4L2_PIX_FMT_SBGGR10) {
+            raw8 = (uint8_t*)heap_caps_malloc((size_t)cam.width() * cam.height(),
+                                              MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
+            if (!raw8) ESP_LOGE("CAM", "Failed to allocate raw8 buffer!");
+        }
+
+        static int64_t tg = 0, ts = 0, th = 0;
+        static uint32_t nn = 0;
+
+        while (true) {
+            int64_t t0 = esp_timer_get_time();
+            VideoCapture::Frame f;
+            if (cam.acquire_frame(f) == ESP_OK) {
+                int64_t t1 = esp_timer_get_time();
+                if (f.pixfmt == V4L2_PIX_FMT_RGB565) {
+                #if PREVIEW_PPA
+                    ppa.convert(f.data, fb, fb_bytes);   // PPA читает буфер V4L2 сам, msync не нужны
+                #else
+                    cam.sync_frame(f);                 // кадр читает CPU — инвалидировать кэш
+                    scaler.convert((const uint16_t*)f.data, fb);   // WB внутри (bilinear)
+                    #if !PREVIEW_BILINEAR
+                    PreviewScaler::wb_fix(fb, (size_t)LCD_H_RES * LCD_V_RES, 408, 230, 408);
+                    #endif
+                #endif
+                } else if (f.pixfmt == V4L2_PIX_FMT_SBGGR10 && raw8) {
+                    cam.sync_frame(f);
+                    PreviewConverter::raw10x16_to_raw8((const uint16_t*)f.data, raw8, (size_t)cam.width() * cam.height());
+                    conv.convert_letterbox(raw8, fb);
+                } else if (f.pixfmt == V4L2_PIX_FMT_SBGGR8) {
+                    cam.sync_frame(f);
+                    conv.convert_letterbox(f.data, fb);
+                }
+                cam.release_frame(f);
+                int64_t t2 = esp_timer_get_time();
+                tft.show();
+                int64_t t3 = esp_timer_get_time();
+                tg += t1 - t0; ts += t2 - t1; th += t3 - t2;
+                if (++nn >= 60) {
+                    ESP_LOGI("CAM", "stage ms: grab=%.1f scale=%.1f show=%.1f",
+                            tg / 1000.0 / nn, ts / 1000.0 / nn, th / 1000.0 / nn);
+                    tg = ts = th = 0; nn = 0;
+                }
+                fps_tick();
+            }
+            vTaskDelay(pdMS_TO_TICKS(5));
+        }
+
+        if (raw8) heap_caps_free(raw8);
     }
 }

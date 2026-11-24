@@ -5,8 +5,27 @@
 
 class VideoCapture {
 public:
+    /// Кадр во внутреннем mmap-буфере драйвера (zero-copy).
+    /// Валиден от acquire_frame() до release_frame().
+    struct Frame {
+        const uint8_t* data = nullptr;
+        size_t bytesused = 0;
+        uint32_t pixfmt = 0;
+        int index = -1;
+    };
+
     esp_err_t init(i2c_master_bus_handle_t ext_i2c = nullptr);
 
+    /// DQBUF без копирования: f.data указывает на буфер драйвера.
+    /// Для чтения кадра CPU после acquire нужен sync_frame();
+    /// для DMA-потребителей (PPA, 2D-DMA) — не нужен.
+    esp_err_t acquire_frame(Frame& f);
+    /// Инвалидация кэша — только если кадр будет читать CPU
+    void sync_frame(const Frame& f);
+    /// QBUF: вернуть кадр драйверу
+    void release_frame(const Frame& f);
+
+    /// Прежний API с копией: acquire + sync + memcpy + release
     esp_err_t grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, uint32_t timeout_ms);
     int width() const { return width_; }
     int height() const { return height_; }

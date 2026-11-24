@@ -5,6 +5,7 @@ idf_component_register(
         "../libs/JPEG_P4.cpp"
         "../libs/camera/PreviewConverter.cpp"
         "../libs/camera/PreviewScaler.cpp"
+        "../libs/camera/PpaScaler.cpp"
         "../libs/camera/VideoCapture.cpp"
     INCLUDE_DIRS "."
     REQUIRES 

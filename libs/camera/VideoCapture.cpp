@@ -155,34 +155,57 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
     return ESP_OK;
 }
 
-esp_err_t VideoCapture::grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, uint32_t timeout_ms) {
+esp_err_t VideoCapture::acquire_frame(Frame& f) {
     if (fd_ < 0) return ESP_ERR_INVALID_STATE;
-    
+
     struct v4l2_buffer buf = {};
     buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     buf.memory = V4L2_MEMORY_MMAP;
-    
+
     if (ioctl(fd_, VIDIOC_DQBUF, &buf) != 0) {
         if (errno == EAGAIN) return ESP_ERR_TIMEOUT;
         ESP_LOGE(TAG, "VIDIOC_DQBUF failed: %d", errno);
         return ESP_FAIL;
     }
-    
-    esp_cache_msync(frame_buffers_[buf.index], buf.bytesused,
-                    ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
-    
+
     // Определяем формат по фактическому bytesused
     if      (buf.bytesused == (size_t)width_ * height_)        pixfmt_ = V4L2_PIX_FMT_SBGGR8;
     else if (buf.bytesused == (size_t)width_ * height_ * 5/4)  pixfmt_ = V4L2_PIX_FMT_SBGGR10P;
     else if (buf.bytesused == (size_t)width_ * height_ * 2)    pixfmt_ = V4L2_PIX_FMT_RGB565;
-    
-    size_t copy_size = (buf.bytesused > 0 && buf.bytesused < buffer_size) ? buf.bytesused : buffer_size;
-    memcpy(rgb565_buffer, frame_buffers_[buf.index], copy_size);
-    
+
+    f.data = frame_buffers_[buf.index];
+    f.bytesused = buf.bytesused;
+    f.pixfmt = pixfmt_;
+    f.index = buf.index;
+    return ESP_OK;
+}
+
+void VideoCapture::sync_frame(const Frame& f) {
+    esp_cache_msync((void*)f.data, f.bytesused,
+                    ESP_CACHE_MSYNC_FLAG_DIR_M2C | ESP_CACHE_MSYNC_FLAG_INVALIDATE);
+}
+
+void VideoCapture::release_frame(const Frame& f) {
+    struct v4l2_buffer buf = {};
+    buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    buf.memory = V4L2_MEMORY_MMAP;
+    buf.index = f.index;
     if (ioctl(fd_, VIDIOC_QBUF, &buf) != 0) {
         ESP_LOGW(TAG, "VIDIOC_QBUF failed: %d", errno);
     }
-    
+}
+
+esp_err_t VideoCapture::grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, uint32_t timeout_ms) {
+    Frame f;
+    esp_err_t err = acquire_frame(f);
+    if (err != ESP_OK) return err;
+
+    sync_frame(f);
+
+    size_t copy_size = (f.bytesused > 0 && f.bytesused < buffer_size) ? f.bytesused : buffer_size;
+    memcpy(rgb565_buffer, f.data, copy_size);
+
+    release_frame(f);
     return ESP_OK;
 }
 

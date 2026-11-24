@@ -12,21 +12,9 @@
 #include "../libs/I2CBus.h"
 #include "test_helper.h"
 
-#include <linux/videodev2.h>
-
-static I2CBus main_i2c_bus; 
+static I2CBus main_i2c_bus;
 static AudioPlayer player;
 static SD_MMC sd;
-
-#include "../libs/camera/VideoCapture.h"
-#include "../libs/camera/PreviewConverter.h"
-#include "../libs/camera/PreviewScaler.h"
-
-#define PREVIEW_BILINEAR 1  // 0 = nearest (быстрее, WB отдельным проходом)
-
-static VideoCapture video;
-static PreviewConverter conv;
-static PreviewScaler scaler;
 
 
 void audio_task(void* pvParameters) {
@@ -41,19 +29,6 @@ void audio_task(void* pvParameters) {
 
 
 #include "esp_timer.h"   // если ещё не подключён (esp_timer_get_time)
-
-static void fps_tick() {
-    static uint32_t fcnt = 0;      // static = состояние живёт между вызовами
-    static int64_t  t0   = 0;
-    if (t0 == 0) t0 = esp_timer_get_time();
-    if (++fcnt >= 60) {            // окно 60 кадров ≈ 2 с при 30 fps
-        int64_t dt = esp_timer_get_time() - t0;          // микросекунды
-        ESP_LOGI("MAIN", "fps=%.1f, avg frame=%.1f ms",
-                 fcnt * 1e6 / (double)dt, dt / 1000.0 / fcnt);
-        fcnt = 0;
-        t0 = esp_timer_get_time();
-    }
-}
 
 extern "C" void app_main(void) {
 
@@ -97,63 +72,7 @@ extern "C" void app_main(void) {
     
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
 
-    uint16_t* fb = (uint16_t*) tft.get_framebuffer();
-
-    ESP_LOGI("MAIN", "fb align: %u", (unsigned)((uintptr_t)fb % 64));   // ждём не 0
-
-    // Camera block
-    ESP_ERROR_CHECK(video.init(main_i2c_bus.handle()));
-    ESP_LOGI("MAIN", "Camera: %dx%d", video.width(), video.height());
-
-    scaler.configure(video.width(), video.height(), LCD_H_RES, LCD_V_RES);
-    scaler.set_bilinear(PREVIEW_BILINEAR);
-
-    conv.configure_letterbox(video.width(), video.height(), LCD_H_RES, LCD_V_RES,
-                         BAYER_BGGR, Awb{1.8f, 1.0f, 1.5f});
-
-    // raw должен вмещать bytesused с запасом:
-    uint8_t* raw = (uint8_t*)heap_caps_aligned_alloc(64, (size_t)video.width()*video.height()*2,
-                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-
-    uint8_t* raw8 = (uint8_t*)heap_caps_malloc((size_t)video.width()*video.height(),
-                                           MALLOC_CAP_SPIRAM | MALLOC_CAP_DMA);
-
-    if (!raw8) {
-        ESP_LOGE("MAIN", "Failed to allocate raw8 buffer!");
-        return;
-    }
-
-    static int64_t tg = 0, ts = 0, th = 0; 
-    static uint32_t nn = 0;
-
-    while (true) {
-        int64_t t0 = esp_timer_get_time();
-        if (video.grab_frame(raw, video.frame_size(), 100) == ESP_OK) {
-            int64_t t1 = esp_timer_get_time();
-            if (video.pixfmt() == V4L2_PIX_FMT_RGB565) {
-                scaler.convert((const uint16_t*)raw, fb);   // WB внутри, msync не нужны
-            #if !PREVIEW_BILINEAR
-                PreviewScaler::wb_fix(fb, (size_t)LCD_H_RES * LCD_V_RES, 408, 230, 408);
-            #endif
-            } else if (video.pixfmt() == V4L2_PIX_FMT_SBGGR10) {
-                PreviewConverter::raw10x16_to_raw8((const uint16_t*)raw, raw8, (size_t)video.width() * video.height());
-                conv.convert_letterbox(raw8, fb);
-            } else if (video.pixfmt() == V4L2_PIX_FMT_SBGGR8) {
-                conv.convert_letterbox(raw, fb);
-            }
-            int64_t t2 = esp_timer_get_time();
-            tft.show();
-            int64_t t3 = esp_timer_get_time();
-            tg += t1 - t0; ts += t2 - t1; th += t3 - t2;
-            if (++nn >= 60) {
-                ESP_LOGI("MAIN", "stage ms: grab=%.1f scale=%.1f show=%.1f",
-                        tg / 1000.0 / nn, ts / 1000.0 / nn, th / 1000.0 / nn);
-                tg = ts = th = 0; nn = 0;
-            }
-            fps_tick();
-        }
-        vTaskDelay(pdMS_TO_TICKS(5));
-    }
+    test::camera(tft, main_i2c_bus.handle());   // превью с камеры, не возвращает
 
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }

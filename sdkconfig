@@ -2496,28 +2496,8 @@ CONFIG_WIFI_PROV_STA_ALL_CHANNEL_SCAN=y
 # end of Wi-Fi Provisioning Manager
 
 #
-# Espressif Camera Sensors Configurations
+# OV02C10 Camera Sensor (vendor driver)
 #
-
-#
-# Camera Sensor Configuration
-#
-
-#
-# Select and Set Camera Sensor
-#
-# CONFIG_CAMERA_BF3901 is not set
-# CONFIG_CAMERA_BF3925 is not set
-# CONFIG_CAMERA_BF3A03 is not set
-# CONFIG_CAMERA_BF20A6 is not set
-# CONFIG_CAMERA_BF3045 is not set
-# CONFIG_CAMERA_GC0308 is not set
-# CONFIG_CAMERA_GC2145 is not set
-# CONFIG_CAMERA_LT6911 is not set
-# CONFIG_CAMERA_MIRA220 is not set
-# CONFIG_CAMERA_MT9D111 is not set
-# CONFIG_CAMERA_OS02N10 is not set
-# CONFIG_CAMERA_OS04C10 is not set
 CONFIG_CAMERA_OV02C10=y
 
 #
@@ -2542,6 +2522,42 @@ CONFIG_CAMERA_OV02C10_ANA_GAIN_PRIORITY=y
 # CONFIG_CAMERA_OV02C10_DIG_GAIN_PRIORITY is not set
 CONFIG_CAMERA_OV02C10_DEFAULT_IPA_JSON_CONFIGURATION_FILE=y
 # CONFIG_CAMERA_OV02C10_CUSTOMIZED_IPA_JSON_CONFIGURATION_FILE is not set
+# end of OV02C10 Camera Sensor (vendor driver)
+
+#
+# CMake Utilities
+#
+# CONFIG_CU_RELINKER_ENABLE is not set
+# CONFIG_CU_DIAGNOSTICS_COLOR_NEVER is not set
+CONFIG_CU_DIAGNOSTICS_COLOR_ALWAYS=y
+# CONFIG_CU_DIAGNOSTICS_COLOR_AUTO is not set
+# CONFIG_CU_GCC_LTO_ENABLE is not set
+# CONFIG_CU_GCC_STRING_1BYTE_ALIGN is not set
+# end of CMake Utilities
+
+#
+# Espressif Camera Sensors Configurations
+#
+
+#
+# Camera Sensor Configuration
+#
+
+#
+# Select and Set Camera Sensor
+#
+# CONFIG_CAMERA_BF3901 is not set
+# CONFIG_CAMERA_BF3925 is not set
+# CONFIG_CAMERA_BF3A03 is not set
+# CONFIG_CAMERA_BF20A6 is not set
+# CONFIG_CAMERA_BF3045 is not set
+# CONFIG_CAMERA_GC0308 is not set
+# CONFIG_CAMERA_GC2145 is not set
+# CONFIG_CAMERA_LT6911 is not set
+# CONFIG_CAMERA_MIRA220 is not set
+# CONFIG_CAMERA_MT9D111 is not set
+# CONFIG_CAMERA_OS02N10 is not set
+# CONFIG_CAMERA_OS04C10 is not set
 # CONFIG_CAMERA_OV2640 is not set
 # CONFIG_CAMERA_OV2710 is not set
 # CONFIG_CAMERA_OV3660 is not set
@@ -2583,19 +2599,9 @@ CONFIG_CAM_CTLR_SPI_DECODE_TASK_PRIORITY=10
 # end of Espressif Camera Sensors Configurations
 
 #
-# CMake Utilities
-#
-# CONFIG_CU_RELINKER_ENABLE is not set
-# CONFIG_CU_DIAGNOSTICS_COLOR_NEVER is not set
-CONFIG_CU_DIAGNOSTICS_COLOR_ALWAYS=y
-# CONFIG_CU_DIAGNOSTICS_COLOR_AUTO is not set
-# CONFIG_CU_GCC_LTO_ENABLE is not set
-# CONFIG_CU_GCC_STRING_1BYTE_ALIGN is not set
-# end of CMake Utilities
-
-#
 # Audio Codec Device Configuration
 #
+# CONFIG_CODEC_I2C_BACKWARD_COMPATIBLE is not set
 CONFIG_CODEC_ES8311_SUPPORT=y
 CONFIG_CODEC_ES7210_SUPPORT=y
 CONFIG_CODEC_ES7243_SUPPORT=y
@@ -2609,6 +2615,13 @@ CONFIG_CODEC_TAS5805M_SUPPORT=y
 # CONFIG_CODEC_ZL38063_SUPPORT is not set
 # CONFIG_CODEC_CJC8910_SUPPORT is not set
 # end of Audio Codec Device Configuration
+
+#
+# ESP H264 Configuration
+#
+CONFIG_ESP_H264_DECODER_IRAM=y
+# CONFIG_ESP_H264_DUAL_TASK is not set
+# end of ESP H264 Configuration
 
 #
 # Espressif Image Process Algorithm Configuration

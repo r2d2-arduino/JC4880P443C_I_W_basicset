@@ -1,10 +1,4 @@
 dependencies:
-  esp_cam_sensor:
-    dependencies: []
-    source:
-      path: E:\Hobby\esp32\Projects_cpp\Displays\JC4880P443C_I_W\base_set\components\esp_cam_sensor
-      type: local
-    version: 2.1.0
   espressif/cmake_utilities:
     component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
     dependencies:
@@ -12,9 +6,35 @@ dependencies:
       require: private
       version: '>=4.1'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     version: 0.5.3
+  espressif/esp_cam_sensor:
+    component_hash: 4a070d634eacdc4ed70c7efb02286b32495f294e0cb2c395844d0c06dd713b15
+    dependencies:
+    - name: espressif/cmake_utilities
+      registry_url: https://components.espressif.com
+      require: private
+      version: 0.*
+    - name: espressif/esp_sccb_intf
+      registry_url: https://components.espressif.com
+      require: private
+      version: '>=0.0.5'
+    - name: idf
+      require: private
+      version: '>=5.3'
+    source:
+      registry_url: https://components.espressif.com
+      type: service
+    targets:
+    - esp32p4
+    - esp32s3
+    - esp32c3
+    - esp32c5
+    - esp32c6
+    - esp32c61
+    - esp32s31
+    version: 2.1.0
   espressif/esp_codec_dev:
     component_hash: 420a8a931f8bdfc74ae89c4d2ce634823d10e1865b1e9bdb8428bfe4a1060def
     dependencies:
@@ -26,7 +46,7 @@ dependencies:
       type: service
     version: 1.3.6
   espressif/esp_h264:
-    component_hash: fa5daaebc8a304f0b79bc57e51aab43e0a03eabc2ba3865bff4063c56b5d4564
+    component_hash: 40cb64e697a8cfd787453165f6ce54e1fb8601844448eb073d677b9f9fde071e
     dependencies:
     - name: idf
       require: private
@@ -34,9 +54,12 @@ dependencies:
     source:
       registry_url: https://components.espressif.com
       type: service
-    version: 1.0.4
+    targets:
+    - esp32s3
+    - esp32p4
+    version: 1.3.0
   espressif/esp_ipa:
-    component_hash: 31003e536f0d26158e10d7fcf2448b6377ce1148518287d0f34ed3b6c942c6d8
+    component_hash: 0efde353226ac0c61a1c83337661c2b841703c340588de604089885c4a287f10
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -50,9 +73,9 @@ dependencies:
       type: service
     targets:
     - esp32p4
-    version: 1.3.1
+    version: 2.0.0
   espressif/esp_jpeg:
-    component_hash: defb83669293cbf86d0fa86b475ba5517aceed04ed70db435388c151ab37b5d7
+    component_hash: 47d19eac5f76fac06798c04f4d2579c7ab26fd33280ed10f43d8895175376bdf
     dependencies:
     - name: idf
       require: private
@@ -60,7 +83,7 @@ dependencies:
     source:
       registry_url: https://components.espressif.com/
       type: service
-    version: 1.3.1
+    version: 1.3.2
   espressif/esp_lcd_st7701:
     component_hash: 5ccac8c0bcc58273df2c149aa40e607ebaac70bb53f5bc40c4d07e2e3f667fee
     dependencies:
@@ -110,11 +133,11 @@ dependencies:
       require: private
       version: '>=5.3'
     source:
-      registry_url: https://components.espressif.com/
+      registry_url: https://components.espressif.com
       type: service
     version: 1.0.0
   espressif/esp_video:
-    component_hash: ba8f4aa63ad9bda3cc18a3afe1b9ba5b39c7359a6ad79392a94e42ba8cf9e5f8
+    component_hash: 2b48fbd6297328305d6ba2cde287573bed13f1c33d417981ec925d1eab1d2fed
     dependencies:
     - name: espressif/cmake_utilities
       registry_url: https://components.espressif.com
@@ -123,19 +146,19 @@ dependencies:
     - name: espressif/esp_cam_sensor
       registry_url: https://components.espressif.com
       require: private
-      version: 2.0.*
+      version: 2.1.*
     - name: espressif/esp_h264
       registry_url: https://components.espressif.com
       require: private
       rules:
       - if: target in [esp32p4]
-      version: 1.0.4
+      version: 1.3.0
     - name: espressif/esp_ipa
       registry_url: https://components.espressif.com
       require: private
       rules:
       - if: target in [esp32p4]
-      version: 1.3.*
+      version: 2.0.*
     - name: idf
       require: private
       version: '>=5.4'
@@ -155,7 +178,8 @@ dependencies:
     - esp32c5
     - esp32c6
     - esp32c61
-    version: 2.0.1
+    - esp32s31
+    version: 2.1.0
   espressif/usb_host_uvc:
     component_hash: f20c4e4dea50536e2e29daaf589b5f5984402284c155867daef27d6b64869f78
     dependencies:
@@ -184,14 +208,12 @@ dependencies:
       type: idf
     version: 5.5.5
 direct_dependencies:
-- espressif/cmake_utilities
 - espressif/esp_codec_dev
 - espressif/esp_jpeg
 - espressif/esp_lcd_st7701
 - espressif/esp_lcd_touch_gt911
-- espressif/esp_sccb_intf
 - espressif/esp_video
 - idf
-manifest_hash: 09a9d1e085d1e0d973d3ce788c2f06b26a14b04895b9d202ac6a55d6a62f4441
+manifest_hash: 4f310f7148e3f2bfa3afe0bd05ea9b7c50c7e6eca19d60ff456b519a398c8bbe
 target: esp32p4
 version: 2.0.0

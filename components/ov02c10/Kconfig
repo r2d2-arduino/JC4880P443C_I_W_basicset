@@ -1,0 +1,3 @@
+menu "OV02C10 Camera Sensor (vendor driver)"
+    rsource "Kconfig.ov02c10"
+endmenu

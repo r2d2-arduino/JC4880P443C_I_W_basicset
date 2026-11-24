@@ -27,6 +27,14 @@ public:
 
     /// Прежний API с копией: acquire + sync + memcpy + release
     esp_err_t grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, uint32_t timeout_ms);
+
+    /// Аппаратный WB модуля WBG в ISP (гейны относительно green=1.0).
+    /// Ставится через V4L2_CID_USER_ESP_ISP_WB на ISP-устройстве /dev/video20,
+    /// которое делит isp_proc с CSI-потоком /dev/video0: гейны применяются
+    /// сразу (live-reconfigure). Вызывать после init() — узел video20
+    /// существует только после esp_video_init().
+    esp_err_t set_isp_wb(float red_gain, float blue_gain);
+
     int width() const { return width_; }
     int height() const { return height_; }
     void deinit();
@@ -37,6 +45,7 @@ public:
     
 private:
     int fd_ = -1;
+    int isp_fd_ = -1;   // /dev/video20 — только для V4L2-контролов ISP (WB)
     int width_ = 0;
     int height_ = 0;
     uint8_t* frame_buffers_[4] = {};

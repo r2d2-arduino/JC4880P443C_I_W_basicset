@@ -2,6 +2,8 @@
 #include "esp_log.h"
 #include "esp_cache.h"
 #include "esp_video_init.h"
+#include "esp_video_device.h"          // ESP_VIDEO_ISP1_DEVICE_NAME
+#include "esp_video_isp_ioctl.h"       // V4L2_CID_USER_ESP_ISP_WB, esp_video_isp_wb_t
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <sys/ioctl.h>
@@ -209,7 +211,42 @@ esp_err_t VideoCapture::grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, u
     return ESP_OK;
 }
 
+esp_err_t VideoCapture::set_isp_wb(float red_gain, float blue_gain) {
+    if (isp_fd_ < 0) {
+        isp_fd_ = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
+        if (isp_fd_ < 0) {
+            ESP_LOGE(TAG, "open %s failed: errno=%d", ESP_VIDEO_ISP1_DEVICE_NAME, errno);
+            return ESP_FAIL;
+        }
+    }
+
+    esp_video_isp_wb_t wb = {};
+    wb.enable     = true;
+    wb.red_gain   = red_gain;
+    wb.blue_gain  = blue_gain;
+
+    struct v4l2_ext_control control = {};
+    control.id   = V4L2_CID_USER_ESP_ISP_WB;
+    control.p_u8 = (uint8_t*)&wb;
+
+    struct v4l2_ext_controls controls = {};
+    controls.ctrl_class = V4L2_CTRL_CLASS_USER;
+    controls.count      = 1;
+    controls.controls   = &control;
+
+    if (ioctl(isp_fd_, VIDIOC_S_EXT_CTRLS, &controls) != 0) {
+        ESP_LOGE(TAG, "VIDIOC_S_EXT_CTRLS(WB) failed: errno=%d", errno);
+        return ESP_FAIL;
+    }
+    ESP_LOGI(TAG, "ISP WB: red=%.3f blue=%.3f (green=1.0)", red_gain, blue_gain);
+    return ESP_OK;
+}
+
 void VideoCapture::deinit() {
+    if (isp_fd_ >= 0) {
+        close(isp_fd_);
+        isp_fd_ = -1;
+    }
     if (fd_ >= 0) {
         int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         ioctl(fd_, VIDIOC_STREAMOFF, &type);

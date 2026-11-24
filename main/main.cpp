@@ -7,7 +7,6 @@
 #include "../libs/sdcard/SD_MMC.h"
 #include "../libs/audio/AudioPlayer.h"
 
-//#include "../images/mount480x800_16b.h"
 #include "../images/mount480x800.h"
 #include "../libs/I2CBus.h"
 #include "test_helper.h"

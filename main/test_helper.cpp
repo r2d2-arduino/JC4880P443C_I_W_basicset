@@ -20,6 +20,12 @@
 namespace {
     #define PREVIEW_PPA 1       // 1 = аппаратный масштаб PPA SRM (zero-copy), 0 = софт-масштаб CPU
     #define PREVIEW_BILINEAR 1  // только для PREVIEW_PPA=0: 0 = nearest (быстрее, WB отдельным проходом)
+    #define PREVIEW_WB_ISP 1    // 1 = WB в железе ISP (WBG, без CPU-прохода), 0 = WB LUT-проходом после PPA
+    // Гейны ISP WBG относительно green=1.0. Стартовая оценка из прежних Q8-гейнов
+    // LUT-пути (408/230/408): r/g = b/g = 408/230 ≈ 1.775. Тракт линейный (гамма
+    // ISP выключена по умолчанию), так что гейны близки к прежним; подстроить на железе.
+    #define ISP_WB_RED_GAIN  1.775f
+    #define ISP_WB_BLUE_GAIN 1.775f
 
     VideoCapture cam;
     PreviewConverter conv;
@@ -161,11 +167,22 @@ namespace test {
 
         const size_t fb_bytes = (size_t)LCD_H_RES * LCD_V_RES * sizeof(uint16_t);
 
+    #if PREVIEW_WB_ISP
+        // WB делает железо ISP (модуль WBG, гейны в RAW-домене): CPU fb больше не трогает
+        ESP_ERROR_CHECK(cam.set_isp_wb(ISP_WB_RED_GAIN, ISP_WB_BLUE_GAIN));
+    #endif
+
     #if PREVIEW_PPA
         ESP_ERROR_CHECK(ppa.init(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES));
+        #if !PREVIEW_WB_ISP
         ppa.set_wb(PpaWb{408, 230, 408});
+        #endif
     #else
+        #if PREVIEW_WB_ISP
+        scaler.configure(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES, WbGains{256, 256, 256});
+        #else
         scaler.configure(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES);
+        #endif
         scaler.set_bilinear(PREVIEW_BILINEAR);
     #endif
 
@@ -195,7 +212,7 @@ namespace test {
                 #else
                     cam.sync_frame(f);                 // кадр читает CPU — инвалидировать кэш
                     scaler.convert((const uint16_t*)f.data, fb);   // WB внутри (bilinear)
-                    #if !PREVIEW_BILINEAR
+                    #if !PREVIEW_BILINEAR && !PREVIEW_WB_ISP
                     PreviewScaler::wb_fix(fb, (size_t)LCD_H_RES * LCD_V_RES, 408, 230, 408);
                     #endif
                 #endif

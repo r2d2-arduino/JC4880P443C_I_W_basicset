@@ -31,11 +31,13 @@ PreviewScaler::~PreviewScaler() {
 
 void PreviewScaler::configure(int sw, int sh, int dw, int dh, const WbGains& wb) {
     sw_ = sw; sh_ = sh; dw_ = dw; dh_ = dh; wb_ = wb;
+    // Center crop matching the screen aspect ratio
     int cw = (int)((int64_t)sh * dw / dh); if (cw > sw) cw = sw;
     int ch = (int)((int64_t)cw * dh / dw); if (ch > sh) { ch = sh; cw = (int)((int64_t)ch * dw / dh); }
     cw_ = cw; ch_ = ch;
     x0_ = (sw - cw) / 2; y0_ = (sh - ch) / 2;
 
+    // Per-axis tables: source coordinate (integer part) + blend weight (Q8 fraction)
     free(cx_); free(wx_); free(cy_); free(wy_);
     cx_ = (uint16_t*)malloc(dw * sizeof(uint16_t));
     wx_ = (uint8_t*)malloc(dw);
@@ -52,6 +54,7 @@ void PreviewScaler::configure(int sw, int sh, int dw, int dh, const WbGains& wb)
         int r = y0_ + (fy >> 8); if (r > y0_ + ch - 2) r = y0_ + ch - 2;
         cy_[y] = (uint16_t)r; wy_[y] = (uint8_t)(fy & 255);
     }
+    // Two horizontally pre-scaled rows in internal RAM
     for (auto& p : cache_buf_)
         if (!p) p = (uint16_t*)heap_caps_malloc(dw * 2, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     cache_row_[0] = cache_row_[1] = -1;

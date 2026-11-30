@@ -10,6 +10,7 @@ void PreviewConverter::raw10x16_to_raw8(const uint16_t* src, uint8_t* dst, size_
     static int shift = -1;
     static bool first_call = true;
 
+    // Probe the sample range once to pick the right shift (left- or right-aligned)
     if (first_call) {
         first_call = false;
         ESP_LOGI(TAG, "raw10x16_to_raw8 called: n=%zu, src=%p, dst=%p", n, src, dst);
@@ -25,8 +26,8 @@ void PreviewConverter::raw10x16_to_raw8(const uint16_t* src, uint8_t* dst, size_
 }
 
 void PreviewConverter::raw10packed_to_raw8(const uint8_t* s, uint8_t* d, size_t npix) {
-    for (size_t i = 0, j = 0; i + 3 < npix; i += 4, j += 5) {   // MIPI RAW10: 4 px = 5 байт
-        d[i] = s[j]; d[i+1] = s[j+1]; d[i+2] = s[j+2]; d[i+3] = s[j+3];  // старшие 8 бит
+    for (size_t i = 0, j = 0; i + 3 < npix; i += 4, j += 5) {   // MIPI RAW10: 4 px = 5 bytes
+        d[i] = s[j]; d[i+1] = s[j+1]; d[i+2] = s[j+2]; d[i+3] = s[j+3];  // high 8 bits
     }
 }
 
@@ -43,6 +44,7 @@ static inline uint16_t rgb565(uint32_t r, uint32_t g, uint32_t b) {
     return (uint16_t)((r >> 3 << 11) | (g >> 2 << 5) | (b >> 3));
 }
 
+// Simple edge-aware demosaic from three neighboring rows, then AWB gains
 static inline void demosaic(const uint8_t* rm1, const uint8_t* r0, const uint8_t* rp1,
                             int c, int r, int sw, BayerPhase ph, const Awb& awb,
                             uint32_t& R, uint32_t& G, uint32_t& B) {
@@ -85,7 +87,7 @@ void PreviewConverter::convert_letterbox(const uint8_t* raw8, uint16_t* fb) {
     for (int y = 0; y < dh_; ++y) {
         uint16_t* dst = fb + (size_t)y * dw_;
         int yy = y - oy_;
-        if (yy < 0 || yy >= oh) { memset(dst, 0, dw_ * 2); continue; }   // чёрные полосы
+        if (yy < 0 || yy >= oh) { memset(dst, 0, dw_ * 2); continue; }   // black bars
         int r = (int)(yy * sy_); if (r > sh_ - 1) r = sh_ - 1;
         if (r != last_r) { load_window(raw8, r); last_r = r; }
         for (int x = 0; x < dw_; ++x) {

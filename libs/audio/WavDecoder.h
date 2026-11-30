@@ -2,7 +2,8 @@
 #include <cstdio>
 #include "AudioDecoder.h"
 
-// PCM 16 бит, 1-2 канала. Заголовок разбирается по чанкам (LIST и прочие пропускаются).
+/// WAV decoder: PCM 16-bit, 1-2 channels. The header is parsed chunk by chunk
+/// (LIST and other chunks are skipped). Output follows the AudioDecoder contract.
 class WavDecoder : public AudioDecoder {
 public:
     WavDecoder() = default;
@@ -14,6 +15,6 @@ public:
 
 private:
     FILE*    f_           = nullptr;
-    uint32_t left_        = 0;   // сколько байт данных осталось
-    uint8_t  frame_bytes_ = 4;   // байт на фрейм в файле (канал * 2)
+    uint32_t left_        = 0;   // data bytes remaining
+    uint8_t  frame_bytes_ = 4;   // bytes per frame in the file (channels * 2)
 };

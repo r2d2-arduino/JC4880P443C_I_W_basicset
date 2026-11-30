@@ -104,7 +104,7 @@ extern "C" void app_main(void) {
     
     
 
-    ret_test(client);
+    //ret_test(client);
 
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));

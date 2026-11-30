@@ -5,7 +5,7 @@
 #include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "esp_log.h"
-#include "esp_ldo_regulator.h"          // питание MIPI D-PHY
+#include "esp_ldo_regulator.h"          // MIPI D-PHY power supply
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
@@ -32,6 +32,14 @@
 #define TOUCH_INT_GPIO  GPIO_NUM_21
 
 
+/**
+ * ST7701 MIPI-DSI panel driver for the JC4880P443C board (480x800).
+ *
+ * Brings up the D-PHY LDO power, the DPI panel over DSI, the LEDC backlight
+ * and (optionally) the GT911 capacitive touch controller on the shared I2C bus.
+ * Pixel format (16/18/24 bpp) is selected at construction time; the COLMOD
+ * command is issued by init() accordingly.
+ */
 class ST7701_MPI {
 protected:
     esp_lcd_panel_handle_t panel_handle = NULL;
@@ -65,7 +73,7 @@ protected:
         {0xB9, (uint8_t []){0x10, 0x1F}, 2, 0},
         {0xBB, (uint8_t []){0x03}, 1,0},
         {0xBC, (uint8_t []){0x00}, 1,0},
-        
+
         {0xC1, (uint8_t []){0x78}, 1, 0},
         {0xC2, (uint8_t []){0x78}, 1, 0},
         {0xD0, (uint8_t []){0x88}, 1, 0},
@@ -87,13 +95,13 @@ protected:
         {0xEF, (uint8_t []){0x08, 0x08, 0x08, 0x45, 0x3F, 0x54}, 6, 0},
         {0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x00}, 5, 0},
 
-        // COLMOD (0x3A) НЕ прошивается здесь статически!
-        // Он отправляется из ST7701_MPI::init() в зависимости от bits_per_pixel:
-        //   16 бит -> 0x55 (RGB565, 65K colors)
-        //   18 бит -> 0x66 (RGB666, 262K colors)
-        //   24 бит -> 0x77 (RGB888, 16M colors)
+        // COLMOD (0x3A) is NOT programmed statically here!
+        // It is sent from ST7701_MPI::init() depending on bits_per_pixel:
+        //   16 bpp -> 0x55 (RGB565, 65K colors)
+        //   18 bpp -> 0x66 (RGB666, 262K colors)
+        //   24 bpp -> 0x77 (RGB888, 16M colors)
         {0x11, (uint8_t []){0x00}, 1, 120},
-        {0x29, (uint8_t []){0x00}, 1, 20}, 
+        {0x29, (uint8_t []){0x00}, 1, 20},
 
         /*{0xFF, (uint8_t []){0x77, 0x01, 0x00, 0x00, 0x12}, 5, 0},
         {0xD1, (uint8_t []){0x81}, 1, 0},
@@ -102,15 +110,20 @@ protected:
 public:
     static constexpr const char *TAG = "ST7701_MPI";
 
+    /// Selects the pixel format (16/18/24 bpp) and the initial software rotation.
     ST7701_MPI( uint8_t bits_per_pixel = 16, Rotation rot = Rotation::DEGREE_0);
 
+    /// Configures the LEDC PWM channel driving the backlight.
     void backlight_init(void);
+    /// Sets backlight brightness, 0..100 percent.
     void backlight_set(int percent);
+    /// Powers up the D-PHY, creates the DSI bus/DPI panel and runs the init sequence.
     void init();
 
-    // Размер пикселя в БЭЙТАХ для текущего режима (2 для 16bpp, 3 для 18/24bpp)
+    /// Pixel size in BYTES for the current mode (2 for 16bpp, 3 for 18/24bpp).
     uint8_t bytes_per_pixel() const { return (bits_per_pixel == 16) ? 2 : 3; }
     esp_lcd_touch_handle_t  touch_handle;
-    
-    bool init_touch(i2c_master_bus_handle_t i2c_handle); 
+
+    /// Brings up the GT911 touch controller on the given shared I2C bus handle.
+    bool init_touch(i2c_master_bus_handle_t i2c_handle);
 };

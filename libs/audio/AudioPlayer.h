@@ -11,7 +11,14 @@
 #include "AudioDecoder.h"
 #include "../I2CBus.h"
 
-// Файл -> декодер (WAV/MP3, PCM16 stereo) -> esp_codec_dev(I2S) -> ES8311 -> NS4150
+/**
+ * Audio playback pipeline:
+ * File -> decoder (WAV/MP3, PCM16 stereo) -> esp_codec_dev(I2S) -> ES8311 -> NS4150
+ *
+ * playFile() picks the decoder by extension and streams the file synchronously
+ * in the calling task; stop()/pause() are async requests honored between chunks.
+ * The I2C bus is shared (owned by I2CBus), the sample rate is reconfigured per track.
+ */
 class AudioPlayer {
 public:
     enum class State : uint8_t { Idle, Playing, Paused };
@@ -21,7 +28,9 @@ public:
     AudioPlayer(const AudioPlayer&) = delete;
     AudioPlayer& operator=(const AudioPlayer&) = delete;
 
+    /// Brings up I2S + ES8311 on the shared I2C bus.
     esp_err_t init(I2CBus& bus);
+    /// Plays a file, choosing WAV or MP3 decoder by extension.
     esp_err_t playFile(const char* filepath);
     esp_err_t playWavFile(const char* filepath);
     esp_err_t playMp3File(const char* filepath);
@@ -29,7 +38,7 @@ public:
     void stop();
     void pause();
     void resume();
-    void setVolume(int percent);            // 0..100, аппаратно через esp_codec_dev
+    void setVolume(int percent);            // 0..100, hardware volume via esp_codec_dev
 
     State    getState()      const { return state_.load(); }
     bool     isPlaying()     const { return state_.load() == State::Playing; }

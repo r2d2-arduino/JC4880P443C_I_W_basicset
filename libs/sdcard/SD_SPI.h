@@ -3,7 +3,7 @@
 #include "driver/sdspi_host.h"
 #include "driver/spi_common.h"
 
-/** SD-карта в SPI-режиме (старая плата JC3248W535). */
+/** SD card in SPI mode (legacy JC3248W535 board). */
 class SD_SPI : public SD_FS {
 public:
     struct Config {
@@ -11,8 +11,8 @@ public:
         gpio_num_t miso = GPIO_NUM_13;
         gpio_num_t clk  = GPIO_NUM_12;
         gpio_num_t cs   = GPIO_NUM_10;
-        spi_host_device_t host_id = SPI3_HOST; // не конфликтовать с дисплеем (QSPI на SPI2)
-        uint32_t max_freq_khz = 0;             // 0 = частота по умолчанию (SDSPI)
+        spi_host_device_t host_id = SPI3_HOST; // must not clash with the display (QSPI on SPI2)
+        uint32_t max_freq_khz = 0;             // 0 = default frequency (SDSPI)
     };
 
     SD_SPI() = default;
@@ -28,5 +28,5 @@ private:
     bool         _bus_initialized = false;
 };
 
-// Совместимость со старым кодом:
+// Compatibility with legacy code:
 // using SDCARD = SD_SPI;

@@ -43,6 +43,7 @@ bool BrokerClientP4::initWifi() {
     std::lock_guard<std::recursive_mutex> lock(wifi_mutex_);
     if (initialized_.load()) return true;
 
+    // NVS (erase and retry if the layout changed)
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
         nvs_flash_erase();
@@ -53,6 +54,7 @@ bool BrokerClientP4::initWifi() {
         return false;
     }
 
+    // netif + default event loop + STA interface
     ret = esp_netif_init();
     if (ret != ESP_OK && ret != ESP_ERR_INVALID_STATE) return false;
     ret = esp_event_loop_create_default();
@@ -63,7 +65,7 @@ bool BrokerClientP4::initWifi() {
         if (!station_netif_) { ESP_LOGE(TAG, "netif sta"); return false; }
     }
 
-    // группа и обработчики — ДО esp_wifi_init/start, чтобы не потерять STA_START
+    // Event group and handlers BEFORE esp_wifi_init/start, so STA_START is not lost
     if (!wifi_event_group_) {
         wifi_event_group_ = xEventGroupCreate();
         if (!wifi_event_group_) return false;
@@ -81,17 +83,18 @@ bool BrokerClientP4::initWifi() {
 
     if (!driver_inited_.load()) {
         wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
-        // На P4 это RPC: сброс C6 + RESET_DELAY_MS(1500) + SDIO handshake ≈ 2..3 с.
+        // On P4 this is RPC: C6 reset + RESET_DELAY_MS(1500) + SDIO handshake ~ 2..3 s.
         ret = esp_wifi_init(&cfg);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "esp_wifi_init: %s", esp_err_to_name(ret));
-            return false;               // deinit НЕ зовём — транспорт остаётся жив
+            return false;               // do NOT deinit — the transport stays alive
         }
         driver_inited_ = true;
     }
 
-    esp_wifi_set_storage(WIFI_STORAGE_RAM);   // не пишем credentials в NVS на C6
+    esp_wifi_set_storage(WIFI_STORAGE_RAM);   // don't write credentials to NVS on the C6
 
+    // STA configuration from Config.h
     wifi_config_t wc{};
     std::strncpy(reinterpret_cast<char*>(wc.sta.ssid),     AP_SSID,     sizeof(wc.sta.ssid) - 1);
     std::strncpy(reinterpret_cast<char*>(wc.sta.password), AP_PASSWORD, sizeof(wc.sta.password) - 1);
@@ -108,7 +111,7 @@ bool BrokerClientP4::initWifi() {
     }
 
     if (!wifi_started_.load()) {
-        ret = esp_wifi_start();          // STA_START -> esp_wifi_connect() в обработчике
+        ret = esp_wifi_start();          // STA_START -> esp_wifi_connect() in the handler
         if (ret != ESP_OK) { ESP_LOGE(TAG, "start: %s", esp_err_to_name(ret)); return false; }
         wifi_started_ = true;
     }
@@ -127,7 +130,7 @@ void BrokerClientP4::softCleanup() {
     if (wifi_started_.load()) esp_wifi_disconnect();
     link_up_ = false;
     // esp_wifi_stop/deinit, esp_netif_destroy_default_wifi, vEventGroupDelete
-    // намеренно не вызываются: на P4 это рвёт RPC+SDIO.
+    // are intentionally NOT called: on P4 that tears down RPC+SDIO.
 }
 
 // main/net/BrokerClientP4.cpp — BrokerClientP4::wifiEventHandler()
@@ -152,7 +155,7 @@ void BrokerClientP4::wifiEventHandler(void* arg, esp_event_base_t base,
             const int n = ++self->retry_count_;
             if (DEBUG_MODE) ESP_LOGW(TAG, "[WiFi] disc %d (%s), retry %d",
                                      e->reason, statusToStr(e->reason), n);
-            // FAIL_BIT — чтобы connect() быстро вернулся; ретраи при этом продолжаются
+            // FAIL_BIT makes connect() return quickly; retries keep going anyway
             if (n >= kFailAfterRetries) xEventGroupSetBits(grp, WIFI_FAIL_BIT);
             if (self->want_link_.load()) esp_wifi_connect();
             break;
@@ -207,22 +210,22 @@ bool BrokerClientP4::connect(uint32_t timeout_ms) {
 
         xEventGroupClearBits(grp, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT);
         retry_count_ = 0;
-        esp_err_t e = esp_wifi_connect();   // STA_START мог уже дёрнуть — CONN это норма
+        esp_err_t e = esp_wifi_connect();   // STA_START may have fired already — CONN is normal
         if (e != ESP_OK && e != ESP_ERR_WIFI_CONN && DEBUG_MODE)
             ESP_LOGW(TAG, "esp_wifi_connect: %s", esp_err_to_name(e));
     }
-    // Ждём БЕЗ мьютекса: иначе sendMsg из UI встанет на все 30 с
+    // Wait WITHOUT the mutex: otherwise sendMsg from the UI would block for the full 30 s
     EventBits_t bits = xEventGroupWaitBits(grp, WIFI_CONNECTED_BIT | WIFI_FAIL_BIT,
                                            pdFALSE, pdFALSE, pdMS_TO_TICKS(timeout_ms));
     if (bits & WIFI_CONNECTED_BIT) { updateIpInfo(); return true; }
     if (DEBUG_MODE) ESP_LOGW(TAG, "[WiFi] connect fail/timeout");
-    return false;                            // линк не рвём
+    return false;                            // keep the link attempts running
 }
 
 // main/net/BrokerClientP4.cpp — BrokerClientP4::disconnect()
 void BrokerClientP4::disconnect() {
     std::lock_guard<std::recursive_mutex> lock(wifi_mutex_);
-    want_link_ = false;                      // иначе обработчик сразу реконнектится
+    want_link_ = false;                      // otherwise the handler reconnects immediately
     if (wifi_started_.load()) esp_wifi_disconnect();
     link_up_ = false;
 }
@@ -240,6 +243,7 @@ int BrokerClientP4::getSocket(uint32_t connect_timeout_ms) {
     dest.sin_port        = htons(SOCKET_PORT);
     dest.sin_addr.s_addr = inet_addr(ip.c_str());
 
+    // Non-blocking connect with a select() timeout
     const int flags = ::fcntl(sock, F_GETFL, 0);
     ::fcntl(sock, F_SETFL, flags | O_NONBLOCK);
 
@@ -254,7 +258,7 @@ int BrokerClientP4::getSocket(uint32_t connect_timeout_ms) {
         ::getsockopt(sock, SOL_SOCKET, SO_ERROR, &soerr, &len);
         if (soerr != 0) { ::close(sock); return -1; }
     }
-    ::fcntl(sock, F_SETFL, flags);           // обратно в блокирующий режим
+    ::fcntl(sock, F_SETFL, flags);           // back to blocking mode
     return sock;
 }
 
@@ -276,10 +280,11 @@ int BrokerClientP4::sendMsg(const std::string& msg, char* out_buf,
     out_buf[0] = '\0';
 
     for (int attempt = 0; attempt < max_retries; ++attempt) {
+        // Make sure the Wi-Fi link is up, then open a fresh socket
         if (!connect()) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }
 
         int sock = getSocket();
-        if (sock < 0) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }  // Wi-Fi не трогаем
+        if (sock < 0) { vTaskDelay(pdMS_TO_TICKS(1000)); continue; }  // don't touch Wi-Fi
 
         timeval tv{}; tv.tv_sec = 5;
         setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
@@ -287,6 +292,7 @@ int BrokerClientP4::sendMsg(const std::string& msg, char* out_buf,
         int nodelay = 1;
         setsockopt(sock, IPPROTO_TCP, TCP_NODELAY, &nodelay, sizeof(nodelay));
 
+        // Send the request and read the reply until EOF or buffer full
         int result = -1;
         if (sendAll(sock, msg)) {
             size_t total = 0;
@@ -294,7 +300,7 @@ int BrokerClientP4::sendMsg(const std::string& msg, char* out_buf,
             while (total < cap) {
                 ssize_t r = ::recv(sock, out_buf + total, cap - total, 0);
                 if (r > 0) { total += static_cast<size_t>(r); continue; }
-                if (r == 0) result = static_cast<int>(total);   // EOF: ответ полный
+                if (r == 0) result = static_cast<int>(total);   // EOF: reply complete
                 break;
             }
             if (total == cap) result = static_cast<int>(total);
@@ -315,7 +321,7 @@ void BrokerClientP4::enableKeepalive(int sock) {
     setsockopt(sock, IPPROTO_TCP, TCP_KEEPINTVL, &intvl, sizeof(intvl));
     setsockopt(sock, IPPROTO_TCP, TCP_KEEPCNT,   &cnt,   sizeof(cnt));
     setsockopt(sock, IPPROTO_TCP, TCP_NODELAY,   &on,    sizeof(on));
-    timeval inf{};                                   // 0 = ждать бессрочно
+    timeval inf{};                                   // 0 = wait indefinitely
     setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &inf, sizeof(inf));
     timeval snd{}; snd.tv_sec = 5;
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &snd, sizeof(snd));
@@ -337,6 +343,7 @@ std::string BrokerClientP4::normalizeSubTopic(const std::string& topic) {
 // main/net/BrokerClientP4.cpp — BrokerClientP4::subscribe()
 bool BrokerClientP4::subscribe(const std::string& topic, UpdateCallback callback,
                                uint32_t task_stack_size, UBaseType_t task_priority) {
+    // Register the topic; if the task is already connected, send it right away
     const std::string norm = normalizeSubTopic(topic);
     {
         std::lock_guard<std::mutex> lock(sub_mutex_);
@@ -348,6 +355,7 @@ bool BrokerClientP4::subscribe(const std::string& topic, UpdateCallback callback
     }
     if (sub_running_.load()) return true;
 
+    // Start the persistent subscription task
     sub_running_   = true;
     sub_task_done_ = false;
     TaskHandle_t h = nullptr;
@@ -368,11 +376,11 @@ void BrokerClientP4::unsubscribe() {
     {
         std::lock_guard<std::mutex> lock(sub_mutex_);
         const int s = sub_sock_.load();
-        if (s >= 0) ::shutdown(s, SHUT_RDWR);   // только shutdown: close() у владельца
+        if (s >= 0) ::shutdown(s, SHUT_RDWR);   // shutdown only: close() belongs to the owner
         sub_topics_.clear();
     }
     for (int i = 0; i < 100 && !sub_task_done_.load(); ++i)
-        vTaskDelay(pdMS_TO_TICKS(50));          // до 5 с
+        vTaskDelay(pdMS_TO_TICKS(50));          // up to 5 s
     if (!sub_task_done_.load()) ESP_LOGW(TAG, "[Sub] task still running after 5 s");
 }
 
@@ -383,6 +391,7 @@ void BrokerClientP4::processSubLine(const std::string& line) {
         if (DEBUG_MODE) ESP_LOGI(TAG, "[Sub] confirmed");
         return;
     }
+    // Parse "upd/device/sensor/value" into callback arguments
     if (line.rfind("upd/", 0) != 0) return;
     const size_t p1 = line.find('/', 4);              if (p1 == std::string::npos) return;
     const size_t p2 = line.find('/', p1 + 1);         if (p2 == std::string::npos) return;
@@ -393,7 +402,7 @@ void BrokerClientP4::processSubLine(const std::string& line) {
 
     UpdateCallback cb;
     { std::lock_guard<std::mutex> lock(sub_mutex_); cb = sub_callback_; }
-    if (cb) cb(device, sensor, value);   // выполняется в задаче broker_sub — не блокируй надолго
+    if (cb) cb(device, sensor, value);   // runs in the broker_sub task — don't block for long
 }
 
 // main/net/BrokerClientP4.cpp — BrokerClientP4::subscribeTask()
@@ -403,6 +412,7 @@ void BrokerClientP4::subscribeTask(void* arg) {
     char buf[256];
 
     while (self->sub_running_.load()) {
+        // Connect and send all registered topics
         if (!self->connect()) { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
         int sock = self->getSocket();
         if (sock < 0)         { vTaskDelay(pdMS_TO_TICKS(2000)); continue; }
@@ -422,6 +432,7 @@ void BrokerClientP4::subscribeTask(void* arg) {
             continue;
         }
 
+        // Receive loop: split the stream into lines and dispatch them
         rx.clear();
         while (self->sub_running_.load()) {
             ssize_t r = ::recv(sock, buf, sizeof(buf) - 1, 0);
@@ -439,13 +450,14 @@ void BrokerClientP4::subscribeTask(void* arg) {
                     line.pop_back();
                 if (!line.empty()) self->processSubLine(line);
             }
-            if (rx.size() > 8192) rx.clear();   // сервер шлёт мусор без '\n'
+            if (rx.size() > 8192) rx.clear();   // server sends garbage without '\n'
         }
 
+        // Connection lost: clean up and retry after a pause
         self->sub_active_ = false;
         { std::lock_guard<std::mutex> lock(self->sub_mutex_);
           if (self->sub_sock_.load() == sock) self->sub_sock_ = -1; }
-        ::close(sock);                          // закрывает всегда владелец-задача
+        ::close(sock);                          // the owner task always does the close
         if (self->sub_running_.load()) vTaskDelay(pdMS_TO_TICKS(2000));
     }
 
@@ -478,10 +490,12 @@ SensorVal BrokerClientP4::getSensorValue(const char* json, const char* sensor,
     cJSON* root = cJSON_Parse(json);
     if (!root) return result;
 
+    // Optionally descend into a category object first
     const cJSON* obj = root;
     if (category && category[0] != '\0')
         obj = cJSON_GetObjectItemCaseSensitive(root, category);
 
+    // Expected shape: "sensor": [value(string), timestamp(number)]
     if (cJSON_IsObject(obj)) {
         const cJSON* arr = cJSON_GetObjectItemCaseSensitive(obj, sensor);
         if (cJSON_IsArray(arr) && cJSON_GetArraySize(arr) >= 2) {

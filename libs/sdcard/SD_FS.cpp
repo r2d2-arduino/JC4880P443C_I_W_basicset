@@ -9,8 +9,8 @@
 static const char *TAG = "SD_FS";
 
 SD_FS::~SD_FS() {
-    // Страховка: виртуальный unmount() из деструктора базы вызывать нельзя,
-    // поэтому размонтируем напрямую, если наследник не успел.
+    // Safety net: a virtual unmount() must not be called from the base destructor,
+    // so unmount directly if the descendant did not get to it.
     if (_mounted) {
         esp_vfs_fat_sdcard_unmount(_mount_point, _card);
         _mounted = false;
@@ -103,7 +103,7 @@ bool SD_FS::read_lines(const char* path, std::vector<std::string>& lines) {
     if (!f) return false;
     char buf[256];
     while (fgets(buf, sizeof(buf), f)) {
-        // Убираем \n и \r
+        // Strip \n and \r
         size_t len = strlen(buf);
         while (len > 0 && (buf[len-1] == '\n' || buf[len-1] == '\r')) {
             buf[--len] = '\0';
@@ -128,7 +128,7 @@ bool SD_FS::read_bin(const char* path, uint8_t* buf, size_t buf_size, size_t& ou
 }
 
 bool SD_FS::has_extension(const std::string& filename, const char* ext) {
-    if (!ext || ext[0] == '\0') return true;  // фильтр пустой — принимаем всё
+    if (!ext || ext[0] == '\0') return true;  // empty filter — accept everything
     size_t ext_len = strlen(ext);
     if (filename.size() < ext_len) return false;
     for (size_t i = 0; i < ext_len; i++) {

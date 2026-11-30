@@ -2,7 +2,7 @@
 #include <cstdlib>
 #include <cstring>
 
-namespace {                      // колбэки по-прежнему приватные
+namespace {                      // callbacks stay private
 struct I2cCtrlIf {
     audio_codec_ctrl_if_t base;
     i2c_master_dev_handle_t dev;

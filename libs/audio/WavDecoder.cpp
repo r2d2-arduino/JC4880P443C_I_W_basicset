@@ -22,6 +22,7 @@ esp_err_t WavDecoder::open(const char* path) {
     long file_size = ftell(f_);
     fseek(f_, 0, SEEK_SET);
 
+    // Validate the RIFF/WAVE container
     uint8_t riff[12];
     if (fread(riff, 1, 12, f_) != 12 || memcmp(riff, "RIFF", 4) != 0 || memcmp(riff + 8, "WAVE", 4) != 0) {
         ESP_LOGE(TAG, "Not a valid WAV file");
@@ -33,7 +34,7 @@ esp_err_t WavDecoder::open(const char* path) {
     uint16_t tag = 0, channels = 0, bits = 0;
     uint32_t rate = 0, data_size = 0;
 
-    // Идём по чанкам, пока не найдём "data"
+    // Walk the chunks until "data" is found
     uint8_t ck[8];
     while (fread(ck, 1, 8, f_) == 8) {
         uint32_t sz = le32(ck + 4);
@@ -52,7 +53,7 @@ esp_err_t WavDecoder::open(const char* path) {
             have_data = true;
             break;
         } else {
-            fseek(f_, (long)sz + (long)(sz & 1), SEEK_CUR);   // чанки выровнены по 2 байта
+            fseek(f_, (long)sz + (long)(sz & 1), SEEK_CUR);   // chunks are 2-byte aligned
         }
     }
 
@@ -61,7 +62,7 @@ esp_err_t WavDecoder::open(const char* path) {
         close();
         return ESP_ERR_INVALID_ARG;
     }
-    // 1 = PCM, 0xFFFE = WAVE_FORMAT_EXTENSIBLE (принимаем, если внутри 16-бит PCM)
+    // 1 = PCM, 0xFFFE = WAVE_FORMAT_EXTENSIBLE (accepted when it carries 16-bit PCM)
     if ((tag != 1 && tag != 0xFFFE) || bits != 16 || channels < 1 || channels > 2 || rate == 0) {
         ESP_LOGE(TAG, "Unsupported WAV (need PCM 16-bit, 1-2 ch): tag=%u bits=%u ch=%u",
                  tag, bits, channels);
@@ -69,7 +70,8 @@ esp_err_t WavDecoder::open(const char* path) {
         return ESP_ERR_NOT_SUPPORTED;
     }
 
-    // Размер data в заголовке не всегда честный (потоковая запись): ограничиваем размером файла
+    // The data size in the header is not always honest (streamed recordings):
+    // clamp it to the actual file size
     long data_start = ftell(f_);
     uint32_t remain = (file_size > data_start) ? (uint32_t)(file_size - data_start) : 0;
     if (data_size == 0 || data_size > remain) data_size = remain;
@@ -91,7 +93,8 @@ esp_err_t WavDecoder::open(const char* path) {
 int WavDecoder::read(int16_t* out, size_t max_frames) {
     if (!f_ || left_ == 0) return 0;
 
-    // Для моно читаем в начало буфера (в нём места вдвое больше, чем нужно) и расширяем на месте
+    // For mono we read into the start of the buffer (it has twice the space needed)
+    // and expand to stereo in place
     size_t want = max_frames * frame_bytes_;
     if (want > left_) want = left_;
 

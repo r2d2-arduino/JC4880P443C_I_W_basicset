@@ -22,10 +22,11 @@ static const char* TAG = "VideoCapture";
 esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
     ESP_LOGI(TAG, "Initializing esp_video for OV02C10...");
 
+    // SCCB (sensor I2C): either adopt the shared bus or create our own
     esp_video_init_csi_config_t csi_config = {};
     if (ext_i2c) {
-        csi_config.sccb_config.init_sccb  = false;     // шину создали не мы
-        csi_config.sccb_config.i2c_handle = ext_i2c;   // пользуемся чужой
+        csi_config.sccb_config.init_sccb  = false;     // the bus was not created by us
+        csi_config.sccb_config.i2c_handle = ext_i2c;   // reuse the external one
     } else {
         csi_config.sccb_config.init_sccb = true;
         csi_config.sccb_config.i2c_config.port    = 1;
@@ -46,39 +47,39 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
     }
     ESP_LOGI(TAG, "esp_video initialized successfully");
 
-    // после esp_video_init():
+    // Probe the video nodes created by esp_video_init() and try RGB565 first
     const char* paths[] = {"/dev/video0","/dev/video1","/dev/video2","/dev/video10","/dev/video20"};
-    // в классе: uint32_t pixfmt_ = 0;  +  uint32_t pixfmt() const { return pixfmt_; }
     for (const char* p : paths) {
         int fd = open(p, O_RDWR);
         if (fd < 0) continue;
 
-        // Читаем текущий формат узла
-        struct v4l2_format fmt{}; 
+        // Read the node's current format
+        struct v4l2_format fmt{};
         fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
         ioctl(fd, VIDIOC_G_FMT, &fmt);
 
-        // Пробуем установить RGB565
+        // Try to set RGB565
         fmt.fmt.pix.pixelformat = V4L2_PIX_FMT_RGB565;
-        
+
         if (ioctl(fd, VIDIOC_S_FMT, &fmt) == 0) {
-            // === УСПЕХ === S_FMT принял RGB565
+            // === SUCCESS === S_FMT accepted RGB565
             rgb565_accepted_ = true;
             ESP_LOGI(TAG, "%s: RGB565 accepted", p);
         } else {
-            // === НЕУДАЧА === S_FMT отклонил RGB565 (errno=22 например)
-            rgb565_accepted_ = false;  // ВАЖНО: при неудаче ставим false!
+            // === FAILURE === S_FMT rejected RGB565 (e.g. errno=22)
+            rgb565_accepted_ = false;  // IMPORTANT: set false on failure!
             ESP_LOGW(TAG, "%s: RGB565 rejected (errno=%d) - fallback to default", p, errno);
-            ioctl(fd, VIDIOC_G_FMT, &fmt);  // читаем дефолтный формат обратно
+            ioctl(fd, VIDIOC_G_FMT, &fmt);  // read the default format back
         }
 
         fd_ = fd;
-        pixfmt_ = fmt.fmt.pix.pixelformat;  // либо RGB565, либо дефолт (BA81/BG10)
+        pixfmt_ = fmt.fmt.pix.pixelformat;  // either RGB565 or the default (BA81/BG10)
         break;
     }
 
     if (fd_ < 0) return ESP_ERR_NOT_FOUND;
 
+    // Latch the geometry and derive the frame size from the pixel format
     struct v4l2_format fmt{};
     fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     ioctl(fd_, VIDIOC_G_FMT, &fmt);
@@ -90,24 +91,23 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
         frame_size_ = (size_t)width_ * height_ * 2;
         is_raw10_16bit_ = false;
     } else if (pixfmt_ == V4L2_PIX_FMT_SBGGR10 || pixfmt_ == V4L2_PIX_FMT_SBGGR8) {
-        // Драйвер может отдавать RAW10 в 16-битном контейнере (2 байта на пиксель)
-        // или в packed формате (1.25 байта на пиксель)
-        // Проверяем по фактическому bytesused после первого grab
-        frame_size_ = (size_t)width_ * height_ * 2;  // предполагаем 16-bit container
-        is_raw10_16bit_ = true;  // пометим для коррекции в grab_frame
+        // The driver may deliver RAW10 in a 16-bit container (2 bytes per pixel)
+        // or packed (1.25 bytes per pixel).
+        // Verified against the actual bytesused after the first grab.
+        frame_size_ = (size_t)width_ * height_ * 2;  // assume a 16-bit container
+        is_raw10_16bit_ = true;  // flag for correction in grab_frame
     } else {
         frame_size_ = (size_t)width_ * height_;
     }
 
     ESP_LOGI(TAG, "final: %dx%d size=%zu", width_, height_, frame_size_);
-    // далее REQBUFS/mmap/QBUF/STREAMON как было
 
-
+    // Request the mmap buffer queue
     struct v4l2_requestbuffers req = {};
     req.count = num_buffers_;
     req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     req.memory = V4L2_MEMORY_MMAP;
-    
+
     if (ioctl(fd_, VIDIOC_REQBUFS, &req) != 0) {
         ESP_LOGE(TAG, "VIDIOC_REQBUFS failed: %d", errno);
         close(fd_);
@@ -115,6 +115,7 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
         return ESP_FAIL;
     }
 
+    // Map each buffer into our address space and queue it to the driver
     for (int i = 0; i < num_buffers_; ++i) {
         struct v4l2_buffer buf = {};
         buf.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
@@ -128,7 +129,7 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
             return ESP_FAIL;
         }
 
-        frame_buffers_[i] = (uint8_t*)mmap(NULL, buf.length, PROT_READ | PROT_WRITE, 
+        frame_buffers_[i] = (uint8_t*)mmap(NULL, buf.length, PROT_READ | PROT_WRITE,
                                            MAP_SHARED, fd_, buf.m.offset);
         if (frame_buffers_[i] == MAP_FAILED) {
             ESP_LOGE(TAG, "mmap failed for buf %d: %d", i, errno);
@@ -145,6 +146,7 @@ esp_err_t VideoCapture::init(i2c_master_bus_handle_t ext_i2c) {
         }
     }
 
+    // Start streaming
     int type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     if (ioctl(fd_, VIDIOC_STREAMON, &type) != 0) {
         ESP_LOGE(TAG, "VIDIOC_STREAMON failed: %d", errno);
@@ -170,7 +172,7 @@ esp_err_t VideoCapture::acquire_frame(Frame& f) {
         return ESP_FAIL;
     }
 
-    // Определяем формат по фактическому bytesused
+    // Determine the format from the actual bytesused
     if      (buf.bytesused == (size_t)width_ * height_)        pixfmt_ = V4L2_PIX_FMT_SBGGR8;
     else if (buf.bytesused == (size_t)width_ * height_ * 5/4)  pixfmt_ = V4L2_PIX_FMT_SBGGR10P;
     else if (buf.bytesused == (size_t)width_ * height_ * 2)    pixfmt_ = V4L2_PIX_FMT_RGB565;
@@ -212,6 +214,7 @@ esp_err_t VideoCapture::grab_frame(uint8_t* rgb565_buffer, size_t buffer_size, u
 }
 
 esp_err_t VideoCapture::set_isp_wb(float red_gain, float blue_gain) {
+    // Open the ISP control node lazily (exists only after esp_video_init)
     if (isp_fd_ < 0) {
         isp_fd_ = open(ESP_VIDEO_ISP1_DEVICE_NAME, O_RDWR);
         if (isp_fd_ < 0) {
@@ -225,6 +228,7 @@ esp_err_t VideoCapture::set_isp_wb(float red_gain, float blue_gain) {
     wb.red_gain   = red_gain;
     wb.blue_gain  = blue_gain;
 
+    // Push the gains through a V4L2 extended control (live-reconfigure)
     struct v4l2_ext_control control = {};
     control.id   = V4L2_CID_USER_ESP_ISP_WB;
     control.p_u8 = (uint8_t*)&wb;

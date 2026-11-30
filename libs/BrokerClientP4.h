@@ -14,13 +14,28 @@
 #include "esp_event.h"
 #include "esp_netif.h"
 
-// Если в проекте живут оба класса — вынеси SensorVal в общий заголовок.
+// If both classes live in the project — move SensorVal into a shared header.
+/// One sensor reading parsed from a broker JSON reply: [value, timestamp].
 struct SensorVal {
     bool        success   = false;
     std::string value;
     long long   timestamp = 0;
 };
 
+/**
+ * TCP client for the line-based broker protocol, running over Wi-Fi on
+ * ESP32-P4 (esp_wifi_remote / esp_hosted RPC to the C6 coprocessor).
+ *
+ * Provides:
+ *  - begin()/connect(): bring up the SDIO transport and the STA link;
+ *  - sendMsg(): request/response exchange over a short-lived socket;
+ *  - subscribe(): persistent connection receiving "upd/device/sensor/value"
+ *    push lines in a dedicated FreeRTOS task;
+ *  - getSensorValue(): helper parsing {"sensor": [value, timestamp]} JSON.
+ *
+ * Wi-Fi state is guarded by a recursive mutex; the subscription socket is
+ * owned exclusively by the subscribe task.
+ */
 class BrokerClientP4 {
 public:
     static constexpr int DEBUG_MODE = 0;
@@ -34,33 +49,41 @@ public:
     BrokerClientP4(const BrokerClientP4&)            = delete;
     BrokerClientP4& operator=(const BrokerClientP4&) = delete;
 
-    // Поднять SDIO-транспорт и драйвер, НЕ дожидаясь IP.
-    // Зови до инициализации камеры и SD: транспорт берёт внутреннюю DMA-RAM.
+    // Bring up the SDIO transport and the driver WITHOUT waiting for an IP.
+    // Call before camera and SD init: the transport consumes internal DMA RAM.
     bool begin();
 
+    /// Waits for the Wi-Fi link (and IP) up to timeout_ms.
     bool connect(uint32_t timeout_ms = 30000);
+    /// Drops the link and stops auto-reconnect.
     void disconnect();
     bool isConnected() const { return link_up_.load(); }
 
+    /// Opens a blocking TCP socket to the broker (non-blocking connect + select).
     int  getSocket(uint32_t connect_timeout_ms = 5000);
+    /// Sends a request and reads the reply until EOF; retries on failure.
+    /// Returns the reply length in out_buf, or -1 on error.
     int  sendMsg(const std::string& msg, char* out_buf, size_t out_buf_size,
                  int max_retries = 5);
 
+    /// Subscribes to a topic; updates arrive via callback in the broker_sub task.
     bool subscribe(const std::string& topic, UpdateCallback callback,
                    uint32_t task_stack_size = 8192,
                    UBaseType_t task_priority = 5);
+    /// Stops the subscription task and closes its socket.
     void unsubscribe();
     bool isSubscribed() const { return sub_active_.load(); }
 
     std::string currentIP() const;
     std::string serverIP()  const;
-    void        setServerIP(const std::string& ip);   // если брокер не шлюз
+    void        setServerIP(const std::string& ip);   // when the broker is not the gateway
 
+    /// Extracts [value, timestamp] for a sensor from a broker JSON reply.
     static SensorVal getSensorValue(const char* json, const char* sensor,
                                     const char* category = nullptr);
 
 private:
-    bool initWifi();          // вызывать под wifi_mutex_
+    bool initWifi();          // call under wifi_mutex_
     void softCleanup();
     void updateIpInfo();
 
@@ -88,7 +111,7 @@ private:
     std::string                   current_ip_;
     std::string                   server_ip_;
 
-    // --- подписка ---
+    // --- subscription ---
     std::atomic<bool>        sub_running_{false};
     std::atomic<bool>        sub_active_{false};
     std::atomic<bool>        sub_task_done_{true};

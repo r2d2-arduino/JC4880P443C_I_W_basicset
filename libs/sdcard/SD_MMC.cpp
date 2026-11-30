@@ -26,7 +26,7 @@ esp_err_t SD_MMC::mount(void) {
 
     auto mount_config = default_mount_config();
 
-    // 1) Включить внутренний LDO — шину питания карты (ESP_LDO_VO4)
+    // 1) Enable the internal LDO powering the card rail (ESP_LDO_VO4)
     if (_cfg.ldo_chan >= 0 && !_ldo) {
         esp_ldo_channel_config_t ldo_cfg = {
             .chan_id    = _cfg.ldo_chan,
@@ -34,7 +34,7 @@ esp_err_t SD_MMC::mount(void) {
         };
         esp_err_t lret = esp_ldo_acquire_channel(&ldo_cfg, &_ldo);
         if (lret != ESP_OK) {
-            // Канал мог быть захвачен раньше другим кодом (тогда шина уже включена)
+            // The channel may have been acquired earlier by other code (rail already on)
             ESP_LOGW(TAG, "LDO%d: acquire -> %s (продолжаем)", _cfg.ldo_chan, esp_err_to_name(lret));
         } else {
             ESP_LOGI(TAG, "LDO%d включён: %d mV", _cfg.ldo_chan, _cfg.ldo_mv);
@@ -43,7 +43,7 @@ esp_err_t SD_MMC::mount(void) {
     }
 
 
-    // Power-cycle карты через ключ питания (если он есть на плате)
+    // 2) Power-cycle the card through the power switch (if the board has one)
     if (_cfg.pwr_gpio >= 0) {
         set_power(false);
         vTaskDelay(pdMS_TO_TICKS(50));
@@ -51,8 +51,9 @@ esp_err_t SD_MMC::mount(void) {
         vTaskDelay(pdMS_TO_TICKS(50));
     }
 
+    // 3) Host + slot configuration
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
-    // Slot 1 занят esp_hosted (SDIO до C6); на P4 карта живёт только на IOMUX-пинах slot 0
+    // Slot 1 is taken by esp_hosted (SDIO to the C6); on P4 the card only works on slot 0 IOMUX pins
     host.slot = SDMMC_HOST_SLOT_0;
     host.max_freq_khz = _cfg.max_freq_khz;
 
@@ -66,6 +67,7 @@ esp_err_t SD_MMC::mount(void) {
     slot.width = _cfg.width;
     if (_cfg.internal_pullups) slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
+    // 4) Mount the FAT filesystem
     ESP_LOGI(TAG, "Монтирование ФС (SDMMC/SDIO, %u bit)...", _cfg.width);
     esp_err_t ret = esp_vfs_fat_sdmmc_mount(_mount_point, &host, &slot,
                                             &mount_config, &_card);

@@ -4,7 +4,7 @@
 static const char *TAG = "SD_SPI";
 
 SD_SPI::~SD_SPI() {
-    if (_mounted) unmount();  // виртуальный вызов корректен: диспетчеризация в SD_SPI::unmount
+    if (_mounted) unmount();  // virtual call is fine here: dispatches to SD_SPI::unmount
 }
 
 esp_err_t SD_SPI::mount(void) {
@@ -15,10 +15,12 @@ esp_err_t SD_SPI::mount(void) {
 
     auto mount_config = default_mount_config();
 
+    // SDSPI host on the configured SPI peripheral
     _host = SDSPI_HOST_DEFAULT();
     _host.slot = _cfg.host_id;
     if (_cfg.max_freq_khz) _host.max_freq_khz = _cfg.max_freq_khz;
 
+    // Initialize the SPI bus with DMA
     spi_bus_config_t bus_cfg = {
         .mosi_io_num     = (int)_cfg.mosi,
         .miso_io_num     = (int)_cfg.miso,
@@ -39,6 +41,7 @@ esp_err_t SD_SPI::mount(void) {
     slot_config.gpio_cs = _cfg.cs;
     slot_config.host_id = _cfg.host_id;
 
+    // Mount the FAT filesystem
     ESP_LOGI(TAG, "Монтирование ФС (SPI-режим)...");
     ret = esp_vfs_fat_sdspi_mount(_mount_point, &_host, &slot_config, &mount_config, &_card);
     if (ret != ESP_OK) {

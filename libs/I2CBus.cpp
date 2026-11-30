@@ -10,11 +10,11 @@ esp_err_t I2CBus::init(const Config& cfg) {
     if (bus_) return ESP_OK;
     cfg_ = cfg;
 
-    // Тихо спросить, занят ли порт (esp_video могла стартовать раньше):
-    // i2c_master_get_bus_handle() на пустом порту кричит ERROR внутри драйвера.
+    // Quietly check whether the port is already taken (esp_video may have started earlier):
+    // i2c_master_get_bus_handle() logs an ERROR inside the driver on an empty port.
     esp_log_level_set("i2c.master", ESP_LOG_NONE);
     const bool occupied = (i2c_master_get_bus_handle(cfg_.port, &bus_) == ESP_OK) && bus_;
-    esp_log_level_set("i2c.master", ESP_LOG_INFO);        // дефолтный уровень драйвера
+    esp_log_level_set("i2c.master", ESP_LOG_INFO);        // restore the driver default level
 
     if (occupied) {
         adopted_ = true;
@@ -37,7 +37,7 @@ esp_err_t I2CBus::init(const Config& cfg) {
 }
 
 void I2CBus::deinit() {
-    if (bus_ && !adopted_) i2c_del_master_bus(bus_);   // чужую шину не удаляем!
+    if (bus_ && !adopted_) i2c_del_master_bus(bus_);   // never delete a bus we do not own!
     bus_ = nullptr; adopted_ = false;
 }
 
@@ -63,6 +63,6 @@ void I2CBus::scan(uint8_t from, uint8_t to) const {
 }
 
 I2CBus& I2CBus::instance() {
-    static I2CBus s;      // fallback-синглтон; основной путь — явный объект в app_main
+    static I2CBus s;      // fallback singleton; the primary path is an explicit object in app_main
     return s;
 }

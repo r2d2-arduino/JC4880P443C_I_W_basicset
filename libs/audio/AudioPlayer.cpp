@@ -13,19 +13,19 @@
 
 static const char* TAG = "AudioPlayer";
 
-/* Пины JC4880P443C — порядок сверен с BSP демо */
+/* JC4880P443C pins — order cross-checked against the BSP demo */
 #define AUDIO_MCLK_IO   GPIO_NUM_13
 #define AUDIO_BCLK_IO   GPIO_NUM_12
 #define AUDIO_WS_IO     GPIO_NUM_10
 #define AUDIO_DOUT_IO   GPIO_NUM_9
 #define AUDIO_DIN_IO    GPIO_NUM_48
 #define AUDIO_PA_IO     GPIO_NUM_11
-#define ES8311_ADDR     0x18 
+#define ES8311_ADDR     0x18
 
 static constexpr size_t BUF_FRAMES = 2048;
 
 esp_err_t AudioPlayer::initI2C() {
-    i2c_if_ = i2c_codec_ctrl_new(i2c_bus_, ES8311_ADDR);      // handle берём из I2CBus — шина остаётся общей
+    i2c_if_ = i2c_codec_ctrl_new(i2c_bus_, ES8311_ADDR);      // handle comes from I2CBus — the bus stays shared
     if (!i2c_if_) { ESP_LOGE(TAG, "ctrl_if failed"); return ESP_FAIL; }
     return ESP_OK;
 }
@@ -53,7 +53,7 @@ esp_err_t AudioPlayer::init(I2CBus& bus) {
     return ESP_OK;
 }
 
-/* Full-duplex I2S: tx -> кодек, rx <- кодек (GPIO48). Как в демо. */
+/* Full-duplex I2S: tx -> codec, rx <- codec (GPIO48). As in the demo. */
 esp_err_t AudioPlayer::initI2S(uint32_t rate) {
     i2s_chan_config_t cc = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
     cc.auto_clear = true;
@@ -77,8 +77,9 @@ esp_err_t AudioPlayer::initI2S(uint32_t rate) {
     return ret;
 }
 
-/* Точно по демо: data_if(I2S) + codec_if -> esp_codec_dev */
+/* Exactly as in the demo: data_if(I2S) + codec_if -> esp_codec_dev */
 esp_err_t AudioPlayer::initCodecDev(uint32_t rate) {
+    // I2S data interface (both directions)
     audio_codec_i2s_cfg_t i2s_cfg = {};
     i2s_cfg.port      = I2S_NUM_0;
     i2s_cfg.tx_handle = tx_;
@@ -90,10 +91,11 @@ esp_err_t AudioPlayer::initCodecDev(uint32_t rate) {
     gain.pa_voltage        = 5.0f;
     gain.codec_dac_voltage = 3.3f;
 
+    // ES8311 codec interface with the PA enable pin
     es8311_codec_cfg_t cfg = {};
     cfg.ctrl_if     = i2c_if_;
     cfg.gpio_if     = audio_codec_new_gpio();
-    cfg.codec_mode  = ESP_CODEC_DEV_WORK_MODE_BOTH;   // эффективный режим рабочего демо
+    cfg.codec_mode  = ESP_CODEC_DEV_WORK_MODE_BOTH;   // effective mode of the working demo
     cfg.pa_pin      = AUDIO_PA_IO;
     cfg.pa_reverted = false;
     cfg.master_mode = false;
@@ -105,8 +107,9 @@ esp_err_t AudioPlayer::initCodecDev(uint32_t rate) {
     codec_if_ = es8311_codec_new(&cfg);
     if (!codec_if_) return ESP_FAIL;
 
+    // Combine both interfaces into one codec device and open it
     esp_codec_dev_cfg_t dev_cfg = {};
-    dev_cfg.dev_type = ESP_CODEC_DEV_TYPE_IN_OUT;     // как в speaker-ветке демо
+    dev_cfg.dev_type = ESP_CODEC_DEV_TYPE_IN_OUT;     // as in the speaker branch of the demo
     dev_cfg.codec_if = codec_if_;
     dev_cfg.data_if  = data_if_;
     dev_ = esp_codec_dev_new(&dev_cfg);
@@ -119,7 +122,7 @@ esp_err_t AudioPlayer::initCodecDev(uint32_t rate) {
     return esp_codec_dev_open(dev_, &fs);
 }
 
-/* Смена частоты трека: close -> reconfig clock -> open (как bsp_extra_codec_set_fs) */
+/* Track sample-rate change: close -> reconfig clock -> open (like bsp_extra_codec_set_fs) */
 esp_err_t AudioPlayer::ensureFormat(uint32_t rate) {
     if (rate_ == rate) return ESP_OK;
     esp_codec_dev_close(dev_);
@@ -142,7 +145,7 @@ void AudioPlayer::setVolume(int percent) {
     if (percent < 0) percent = 0;
     if (percent > 100) percent = 100;
     volume_pct_ = percent;
-    if (dev_) esp_codec_dev_set_out_vol(dev_, percent);   // демо-способ, процент напрямую
+    if (dev_) esp_codec_dev_set_out_vol(dev_, percent);   // demo approach, percent directly
 }
 
 static bool hasExtension(const char* p, const char* e) {
@@ -159,9 +162,10 @@ esp_err_t AudioPlayer::playWavFile(const char* p) { WavDecoder d; return playDec
 esp_err_t AudioPlayer::playMp3File(const char* p) { Mp3Decoder d; return playDecoder(d, p); }
 
 esp_err_t AudioPlayer::playDecoder(AudioDecoder& dec, const char* filepath) {
-    if (!dev_) return ESP_ERR_INVALID_STATE;              // не вызвали init()
+    if (!dev_) return ESP_ERR_INVALID_STATE;              // init() was not called
     if (state_.load() != State::Idle) return ESP_ERR_INVALID_STATE;
 
+    // Open the source and match the I2S/codec sample rate to it
     ESP_RETURN_ON_ERROR(dec.open(filepath), TAG, "open %s", filepath);
     const AudioInfo& info = dec.info();
     ESP_LOGI(TAG, "%s | %lu Hz, %u ch, %lu ms", filepath,
@@ -169,6 +173,7 @@ esp_err_t AudioPlayer::playDecoder(AudioDecoder& dec, const char* filepath) {
     esp_err_t ret = ensureFormat(info.sample_rate);
     if (ret != ESP_OK) { dec.close(); return ret; }
 
+    // DMA-friendly PCM chunk buffer in internal RAM
     int16_t* pcm = (int16_t*)heap_caps_malloc(BUF_FRAMES * 4, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
     if (!pcm) { dec.close(); return ESP_ERR_NO_MEM; }
 
@@ -177,6 +182,8 @@ esp_err_t AudioPlayer::playDecoder(AudioDecoder& dec, const char* filepath) {
     stop_req_ = false; pause_req_ = false;
     state_ = State::Playing;
 
+    // Streaming loop: decode a chunk, write it to the codec, track position;
+    // pause/stop requests are honored between chunks
     uint64_t played = 0;
     bool finished = false;
     while (!stop_req_) {
@@ -195,7 +202,7 @@ esp_err_t AudioPlayer::playDecoder(AudioDecoder& dec, const char* filepath) {
     }
     if (finished) {
         duration_ms_ = position_ms_.load();
-        vTaskDelay(pdMS_TO_TICKS(60));                    // хвост DMA
+        vTaskDelay(pdMS_TO_TICKS(60));                    // DMA tail
     }
     heap_caps_free(pcm);
     dec.close();

@@ -8,3 +8,5 @@ dependencies:
   # по которому написан вендорский драйвер ov02c10 (локальный компонент components/ov02c10).
   # В реестровых версиях esp_cam_sensor сенсора ov02c10 нет ни в одной версии.
   espressif/esp_video: "~2.1.0"
+  espressif/esp_wifi_remote: "*"
+  espressif/esp_hosted: ">=2.11.7" 

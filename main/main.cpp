@@ -12,6 +12,7 @@
 #include "test_helper.h"
 #include "esp_timer.h"   // если ещё не подключён (esp_timer_get_time)
 
+#include "../libs/BrokerClientP4.h"
 
 static I2CBus main_i2c_bus;
 static AudioPlayer player;
@@ -28,11 +29,39 @@ void audio_task(void* pvParameters) {
     vTaskDelete(nullptr);
 }
 
+void ret_test(BrokerClientP4& client){
+    if (client.connect()) {
+        ESP_LOGI("APP", "WiFi OK, my IP=%s, server IP=%s",
+                 client.currentIP().c_str(),
+                 client.serverIP().c_str());
+        
+        char c_reply[512];
+        int res = client.sendMsg("ret/meteo", c_reply, sizeof(c_reply));
 
+        if (res > 0){
+            printf( "Response: %s\n", c_reply);
 
+            SensorVal temp = BrokerClientP4::getSensorValue(c_reply, "temp");
+            const char* temp_val = "-";
+            if (temp.success) {
+                temp_val = temp.value.c_str();    
+            }
+            printf("Temp: %s\n", temp_val);
 
+            SensorVal hum = BrokerClientP4::getSensorValue(c_reply, "hum");
+            if (hum.success) {
+                printf("Hum: %s\n", hum.value.c_str());
+            }
+        } else {
+            printf( "No response!\n");
+        }
+    } else {
+        ESP_LOGE("APP", "WiFi connect failed");
+    }
+}
 
 extern "C" void app_main(void) {
+    BrokerClientP4 client;
 
     I2CBus::Config i2c_cfg;                 // port0 / SDA7 / SCL8 / pullups
     if (main_i2c_bus.init(i2c_cfg) != ESP_OK) ESP_LOGE("MAIN", "I2C bus init failed");
@@ -57,31 +86,30 @@ extern "C" void app_main(void) {
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
-    /*SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
+    SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
     SD_MMC sd(p4_cfg);
 
     //SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
     
     if (sd.mount() == ESP_OK) {
         sd.list_files("/sdcard/jpeg");
-    }*/
+    }
 
     //test::gallery(tft, sd);
     //test::video(tft, sd);
     //xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
+    //test::camera(tft, main_i2c_bus.handle(), &sd);
 
     //test::touch(tft, main_i2c_bus.handle());
     
+    
+
+    ret_test(client);
+
     ESP_LOGI("MAIN", "=== END OF DRAWING ===");
-
-    // SD-карта — для тестового снимка камеры (и режимов gallery/video)
-    SD_MMC* sd_ok = (sd.mount() == ESP_OK) ? &sd : nullptr;
-    if (!sd_ok) ESP_LOGE("MAIN", "SD mount failed — снимок сохранён не будет");
-
-    test::camera(tft, main_i2c_bus.handle(), sd_ok);   // превью + один снимок в /sdcard/photos
-
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }
+
 
 // *** P4 FB 16 800x480 *** //
 // show   0.7

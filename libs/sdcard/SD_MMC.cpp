@@ -52,6 +52,8 @@ esp_err_t SD_MMC::mount(void) {
     }
 
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
+    // Slot 1 занят esp_hosted (SDIO до C6); на P4 карта живёт только на IOMUX-пинах slot 0
+    host.slot = SDMMC_HOST_SLOT_0;
     host.max_freq_khz = _cfg.max_freq_khz;
 
     sdmmc_slot_config_t slot = SDMMC_SLOT_CONFIG_DEFAULT();

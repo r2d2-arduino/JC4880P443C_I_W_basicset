@@ -20,7 +20,7 @@ esp_err_t BatteryGauge::init(adc_unit_t unit, adc_channel_t channel)
     if (err != ESP_OK) return err;
 
     adc_oneshot_chan_cfg_t chanCfg = {};
-    chanCfg.atten    = ADC_ATTEN_DB_12;       // ~0..3.1 В, battery provides a maximum of 2.5 V.
+    chanCfg.atten    = ADC_ATTEN_DB_12;       // ~0..3.1 V, battery provides a maximum of 2.5 V.
     chanCfg.bitwidth = ADC_BITWIDTH_DEFAULT;  // 12 bit
     err = adc_oneshot_config_channel(_unit, _chan, &chanCfg);
     if (err != ESP_OK) return err;
@@ -32,7 +32,7 @@ esp_err_t BatteryGauge::init(adc_unit_t unit, adc_channel_t channel)
     caliCfg.atten    = ADC_ATTEN_DB_12;
     caliCfg.bitwidth = ADC_BITWIDTH_DEFAULT;
     if (adc_cali_create_scheme_curve_fitting(&caliCfg, &_cali) != ESP_OK) {
-        ESP_LOGW(TAG, "ADC2 без заводской калибровки, линейный пересчёт");
+        ESP_LOGW(TAG, "ADC2 has no factory calibration, using linear conversion");
         _cali = nullptr;
     }
 #endif

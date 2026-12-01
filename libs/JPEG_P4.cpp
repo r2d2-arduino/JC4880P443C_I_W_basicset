@@ -45,11 +45,11 @@ JPEG_P4::~JPEG_P4() {
 
 bool JPEG_P4::init() {
     if (m_ready) {
-        ESP_LOGW(TAG, "Уже инициализирован");
+        ESP_LOGW(TAG, "Already initialized");
         return true;
     }
     if (!m_tft) {
-        ESP_LOGE(TAG, "Дисплей не привязан");
+        ESP_LOGE(TAG, "The display is not linked");
         return false;
     }
 
@@ -60,7 +60,7 @@ bool JPEG_P4::init() {
     };
     esp_err_t ret = jpeg_new_decoder_engine(&engCfg, &m_decoder);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Не удалось создать декодер: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to create decoder: %s", esp_err_to_name(ret));
         return false;
     }
 
@@ -84,9 +84,9 @@ bool JPEG_P4::init() {
     }
 
     m_ready = true;
-    ESP_LOGI(TAG, "Инициализирован: дисплей %ux%u, буфер декодера %u байт, PPA %s",
+    ESP_LOGI(TAG, "Initialized: display %ux%u, decoder buffer %u bytes, PPA %s",
              fbW, fbH, (unsigned)m_decodeBufferSize,
-             m_ppaSrm ? "активен" : "недоступен (программный путь)");
+             m_ppaSrm ? "active" : "unavailable (programmatic path)");
     return true;
 }
 
@@ -120,7 +120,7 @@ bool JPEG_P4::ppaInit() {
     esp_err_t err = ppa_register_client(&srmCfg, &m_ppaSrm);
     if (err != ESP_OK) {
         m_ppaSrm = nullptr;
-        ESP_LOGW(TAG, "PPA SRM недоступен (%s) — обработка программная",
+        ESP_LOGW(TAG, "PPA SRM unavailable (%s) — software processing",
                  esp_err_to_name(err));
         return false;
     }
@@ -135,7 +135,7 @@ bool JPEG_P4::ppaInit() {
     if (err != ESP_OK) {
         // Not fatal: the CPU will fill the margins.
         m_ppaFill = nullptr;
-        ESP_LOGW(TAG, "PPA FILL недоступен (%s) — поля заливает CPU",
+        ESP_LOGW(TAG, "PPA FILL unavailable (%s) — CPU fills the margins",
                  esp_err_to_name(err));
     }
     return true;
@@ -150,9 +150,9 @@ bool JPEG_P4::ensureDecodeBuffer(size_t need) {
     if (m_decodeBufferSize >= need) return true;
 
     if (need > m_cfg.maxDecodeBufferBytes) {
-        ESP_LOGE(TAG, "Кадр требует %u байт выхода декодера, потолок %u байт. "
-                      "Аппаратный декодер не умеет уменьшать изображение, поэтому ему "
-                      "нужен буфер полного разрешения; поднимите Config::maxDecodeBufferBytes.",
+        ESP_LOGE(TAG, "Frame needs %u bytes of decoder output, limit is %u bytes. "
+                      "The hardware decoder cannot downscale, so it needs a full-resolution "
+                      "buffer; raise Config::maxDecodeBufferBytes.",
                  (unsigned)need, (unsigned)m_cfg.maxDecodeBufferBytes);
         return false;
     }
@@ -165,13 +165,13 @@ bool JPEG_P4::ensureDecodeBuffer(size_t need) {
     size_t allocated = 0;
     uint8_t* p = (uint8_t*)jpeg_alloc_decoder_mem(need, &memCfg, &allocated);
     if (!p) {
-        ESP_LOGE(TAG, "Не удалось выделить буфер декодера на %u байт", (unsigned)need);
+        ESP_LOGE(TAG, "Failed to allocate a decoder buffer of %u bytes", (unsigned)need);
         return false;
     }
     if (m_decodeBuffer) heap_caps_free(m_decodeBuffer);
     m_decodeBuffer     = p;
     m_decodeBufferSize = allocated;
-    ESP_LOGI(TAG, "Буфер декодера вырос до %u байт", (unsigned)allocated);
+    ESP_LOGI(TAG, "The decoder buffer has grown to %u bytes", (unsigned)allocated);
     return true;
 }
 
@@ -183,7 +183,7 @@ bool JPEG_P4::getJpegInfo(const uint8_t* jpegData, size_t jpegSize,
                           jpeg_decode_picture_info_t* info) {
     esp_err_t ret = jpeg_decoder_get_info(jpegData, jpegSize, info);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Не удалось разобрать заголовок JPEG: %s",
+        ESP_LOGE(TAG, "Failed to parse JPEG header: %s",
                  esp_err_to_name(ret));
         return false;
     }
@@ -241,7 +241,7 @@ void JPEG_P4::resolveDecodedSize(const jpeg_decode_picture_info_t& info,
         }
     }
 
-    ESP_LOGW(TAG, "Не удалось вывести MCU-размер кадра (out_size=%lu), беру выравнивание 16",
+    ESP_LOGW(TAG, "Could not derive MCU frame size (out_size=%lu), assuming 16-pixel alignment",
              (unsigned long)outSize);
     picW = alignUp(info.width,  16);
     picH = alignUp(info.height, 16);
@@ -294,7 +294,7 @@ bool JPEG_P4::buildPlan(const jpeg_decode_picture_info_t& info,
     const uint32_t srcH = info.height;
     if (!srcW || !srcH || !fbW || !fbH) return false;
     if (srcW > picW || srcH > picH) {
-        ESP_LOGE(TAG, "Полезная область %lux%lu больше буфера %lux%lu",
+        ESP_LOGE(TAG, "Active area %lux%lu is larger than buffer %lux%lu",
                  (unsigned long)srcW, (unsigned long)srcH,
                  (unsigned long)picW, (unsigned long)picH);
         return false;
@@ -336,8 +336,8 @@ bool JPEG_P4::buildPlan(const jpeg_decode_picture_info_t& info,
 
     if (sx16 < PPA_SCALE16_MIN || sy16 < PPA_SCALE16_MIN ||
         sx16 > PPA_SCALE16_MAX || sy16 > PPA_SCALE16_MAX) {
-        ESP_LOGE(TAG, "Кадр %lux%lu не вписывается в экран %lux%lu: нужный масштаб "
-                      "%lu/16 x %lu/16 вне диапазона PPA [1/16, 256)",
+        ESP_LOGE(TAG, "Frame %lux%lu does not fit screen %lux%lu: required scale "
+                      "%lu/16 x %lu/16 is outside PPA range [1/16, 256)",
                  (unsigned long)srcW, (unsigned long)srcH,
                  (unsigned long)fbW, (unsigned long)fbH,
                  (unsigned long)sx16, (unsigned long)sy16);
@@ -369,7 +369,7 @@ bool JPEG_P4::buildPlan(const jpeg_decode_picture_info_t& info,
     plan.outW = swapped ? plan.preH : plan.preW;
     plan.outH = swapped ? plan.preW : plan.preH;
     if (plan.outW == 0 || plan.outH == 0 || plan.outW > fbW || plan.outH > fbH) {
-        ESP_LOGE(TAG, "Не удалось разместить кадр: выход %lux%lu при экране %lux%lu",
+        ESP_LOGE(TAG, "Failed to place frame: output %lux%lu for screen %lux%lu",
                  (unsigned long)plan.outW, (unsigned long)plan.outH,
                  (unsigned long)fbW, (unsigned long)fbH);
         return false;
@@ -378,8 +378,8 @@ bool JPEG_P4::buildPlan(const jpeg_decode_picture_info_t& info,
     plan.outY = (fbH - plan.outH) / 2;
 
     #ifdef JPEG_P4_LOG
-    ESP_LOGI(TAG, "План: src %lux%lu (буфер %lux%lu) rot %d fit %d -> scale %lu/16 x %lu/16, "
-                  "блок %lux%lu +%lu+%lu, на экране %lux%lu +%lu+%lu",
+    ESP_LOGI(TAG, "Plan: src %lux%lu (buffer %lux%lu) rot %d fit %d -> scale %lu/16 x %lu/16, "
+                  "block %lux%lu +%lu+%lu, on screen %lux%lu +%lu+%lu",
              (unsigned long)srcW, (unsigned long)srcH,
              (unsigned long)picW, (unsigned long)picH,
              (int)rot, (int)fit,
@@ -424,7 +424,7 @@ void JPEG_P4::fillRect(uint16_t* fb, size_t fbBytes, uint32_t fbW, uint32_t fbH,
         }
         if (!m_fillWarned) {
             m_fillWarned = true;
-            ESP_LOGW(TAG, "PPA FILL не сработал — поля заливает CPU");
+            ESP_LOGW(TAG, "PPA FILL failed — CPU fills the margins");
         }
     }
 
@@ -500,7 +500,7 @@ bool JPEG_P4::ensureRotateBuffer() {
     m_rotateBuffer = (uint16_t*)heap_caps_aligned_alloc(
         16, bytes, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!m_rotateBuffer) {
-        ESP_LOGE(TAG, "Не удалось выделить буфер поворота (%u байт)", (unsigned)bytes);
+        ESP_LOGE(TAG, "Failed to allocate rotation buffer (%u bytes)", (unsigned)bytes);
         m_rotateBufferSize = 0;
         return false;
     }
@@ -580,7 +580,7 @@ bool JPEG_P4::presentViaCpu(const FramePlan& plan, uint16_t* fb, uint32_t fbW, u
 
     if (!ensureRotateBuffer()) return false;
     if ((size_t)plan.preW * plan.preH * sizeof(uint16_t) > m_rotateBufferSize) {
-        ESP_LOGE(TAG, "Временный буфер мал: нужно %u, есть %u",
+        ESP_LOGE(TAG, "Temporary buffer too small: need %u, have %u",
                  (unsigned)(plan.preW * plan.preH * sizeof(uint16_t)),
                  (unsigned)m_rotateBufferSize);
         return false;
@@ -602,7 +602,7 @@ bool JPEG_P4::presentViaCpu(const FramePlan& plan, uint16_t* fb, uint32_t fbW, u
 bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
                                  bool forceRotate) {
     if (!m_ready || !m_decoder || !m_tft || !jpegData || jpegSize == 0) {
-        ESP_LOGE(TAG, "Некорректное состояние или входные данные");
+        ESP_LOGE(TAG, "Invalid state or input data");
         return false;
     }
 
@@ -667,12 +667,12 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
                                 m_decodeBuffer, m_decodeBufferSize, &outSize);
     }
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Ошибка декодирования: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Decoding error: %s", esp_err_to_name(ret));
         return false;
     }
 
     #ifdef JPEG_P4_LOG
-    ESP_LOGI(TAG, "Декодирование: %.1f мс, выход: %lu байт",
+    ESP_LOGI(TAG, "Decoding: %.1f ms, output: %lu bytes",
              (esp_timer_get_time() - t0) / 1000.0f, (unsigned long)outSize);
     #endif
 
@@ -700,7 +700,7 @@ bool JPEG_P4::decodeAndShowFrame(const uint8_t* jpegData, size_t jpegSize,
     }
 
     #ifdef JPEG_P4_LOG
-    ESP_LOGI(TAG, "Обработка (%s): %.1f мс", m_ppaSrm ? "PPA" : "CPU",
+    ESP_LOGI(TAG, "Processing (%s): %.1f ms", m_ppaSrm ? "PPA" : "CPU",
              (esp_timer_get_time() - t0) / 1000.0f);
     #endif
 
@@ -722,7 +722,7 @@ size_t JPEG_P4::playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
                               uint8_t fps, size_t maxFrames,
                               bool loop, bool forceRotate) {
     if (!mjpegData || mjpegSize < 4) {
-        ESP_LOGE(TAG, "Пустые или слишком маленькие данные");
+        ESP_LOGE(TAG, "Empty or too small data");
         return 0;
     }
 
@@ -765,7 +765,7 @@ size_t JPEG_P4::playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
 
             const size_t frameSize = frameEnd - frameStart;
             if (firstFrame) {
-                ESP_LOGI(TAG, "Первый кадр: %u байт", (unsigned)frameSize);
+                ESP_LOGI(TAG, "First frame: %u bytes", (unsigned)frameSize);
                 firstFrame = false;
             }
 
@@ -792,7 +792,7 @@ size_t JPEG_P4::playMjpegData(const uint8_t* mjpegData, size_t mjpegSize,
         }
     } while (loop);
 
-    ESP_LOGI(TAG, "Проиграно кадров: %u", (unsigned)framesShown);
+    ESP_LOGI(TAG, "Frames played: %u", (unsigned)framesShown);
     return framesShown;
 }
 
@@ -834,7 +834,7 @@ bool JPEG_P4::aviGrowSlot(AviSlot& s, size_t need) {
     uint8_t* p = (uint8_t*)heap_caps_aligned_alloc(
         16, newSize, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (!p) {
-        ESP_LOGE(TAG, "нет буфера AVI (%u байт)", (unsigned)newSize);
+        ESP_LOGE(TAG, "no AVI buffer (%u bytes)", (unsigned)newSize);
         return false;
     }
     if (s.buf) heap_caps_free(s.buf);
@@ -933,7 +933,7 @@ size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
     for (;;) {
         if (budget > 0 && shown >= budget) break;
         if (xSemaphoreTake(ctx.fillSem, pdMS_TO_TICKS(5000)) != pdTRUE) {
-            ESP_LOGE(TAG, "AVI: таймаут чтения");
+            ESP_LOGE(TAG, "AVI: read timeout");
             break;
         }
         AviSlot& s = slots[slotIdx];
@@ -959,7 +959,7 @@ size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
     ctx.stop = true;
     xSemaphoreGive(ctx.freeSem);            // push through a possible wait
     if (xSemaphoreTake(ctx.doneSem, pdMS_TO_TICKS(3000)) != pdTRUE) {
-        ESP_LOGE(TAG, "AVI: задача чтения не ответила на остановку");
+        ESP_LOGE(TAG, "AVI: read task did not respond to stop");
     }
     if (task) {
         vTaskDelete(task);                  // task is suspended — deletion is safe
@@ -978,18 +978,18 @@ size_t JPEG_P4::playMoviList(FILE* f, long bodyLen, uint32_t uspFrame,
 
 size_t JPEG_P4::playAviFile(const char* path, bool loop,
                             size_t maxFrames, bool forceRotate) {
-    if (!m_ready) { ESP_LOGE(TAG, "декодер не инициализирован"); return 0; }
+    if (!m_ready) { ESP_LOGE(TAG, "decoder not initialized"); return 0; }
     size_t totalShown = 0;
 
     // Large stdio buffer to keep SD reads efficient
     const size_t IOBUF_SZ = 0x40000;                 // 256 KB
     uint8_t* ioBuf = (uint8_t*)heap_caps_aligned_alloc(
                         512, IOBUF_SZ, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (!ioBuf) ESP_LOGW(TAG, "нет буфера под setvbuf — будет медленно");
+    if (!ioBuf) ESP_LOGW(TAG, "no setvbuf buffer — will be slow");
 
     do {
         FILE* f = fopen(path, "rb");
-        if (!f) { ESP_LOGE(TAG, "не открыть %s", path); break; }
+        if (!f) { ESP_LOGE(TAG, "cannot open %s", path); break; }
         if (ioBuf) setvbuf(f, (char*)ioBuf, _IOFBF, IOBUF_SZ);
 
         char tag[4];
@@ -1042,7 +1042,7 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
                         fseek(f, (long)sz + (sz & 1), SEEK_CUR);
                     }
                 }
-                ESP_LOGI(TAG, "AVI: период кадра %lu мкс => ~%lu.%02lu fps",
+                ESP_LOGI(TAG, "AVI: frame period %lu mcs => ~%lu.%02lu fps",
                     (unsigned long)uspFrame,
                     (unsigned long)(1000000UL / uspFrame),
                     (unsigned long)((100000000UL / uspFrame) % 100));
@@ -1056,7 +1056,7 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
     } while (loop);
 
     if (ioBuf) heap_caps_free(ioBuf);
-    ESP_LOGI(TAG, "AVI: показано кадров %u", (unsigned)totalShown);
+    ESP_LOGI(TAG, "AVI: frames shown %u", (unsigned)totalShown);
     return totalShown;
 }
 
@@ -1066,7 +1066,7 @@ size_t JPEG_P4::playAviFile(const char* path, bool loop,
 bool JPEG_P4::encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int height,
                                      const char* path, uint8_t quality, bool pixelReverse) {
     if (!rgb565 || width <= 0 || height <= 0 || !path) {
-        ESP_LOGE(TAG, "encodeRgb565ToJpegFile: неверные аргументы");
+        ESP_LOGE(TAG, "encodeRgb565ToJpegFile: incorrect arguments");
         return false;
     }
 
@@ -1078,7 +1078,7 @@ bool JPEG_P4::encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int heig
     };
     esp_err_t ret = jpeg_new_encoder_engine(&engCfg, &enc);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Не удалось создать энкодер: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to create encoder: %s", esp_err_to_name(ret));
         return false;
     }
 
@@ -1091,7 +1091,7 @@ bool JPEG_P4::encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int heig
     size_t bsSize = 0;
     uint8_t* bs = (uint8_t*)jpeg_alloc_encoder_mem(inSize, &memCfg, &bsSize);
     if (!bs) {
-        ESP_LOGE(TAG, "Нет памяти под битстрим JPEG (%u байт)", (unsigned)inSize);
+        ESP_LOGE(TAG, "No memory for JPEG bitstream (%u bytes)", (unsigned)inSize);
         jpeg_del_encoder_engine(enc);
         return false;
     }
@@ -1119,12 +1119,12 @@ bool JPEG_P4::encodeRgb565ToJpegFile(const uint16_t* rgb565, int width, int heig
             ok = (fwrite(bs, 1, jpegSize, f) == jpegSize);
             fclose(f);
         } else {
-            ESP_LOGE(TAG, "fopen(%s) не удался: errno=%d", path, errno);
+            ESP_LOGE(TAG, "fopen(%s) failed: errno=%d", path, errno);
         }
-        ESP_LOGI(TAG, "JPEG %dx%d q=%u: %u байт за %.1f мс -> %s%s",
+        ESP_LOGI(TAG, "JPEG %dx%d q=%u: %u bytes for %.1f ms -> %s%s",
                  width, height, quality, (unsigned)jpegSize,
                  (esp_timer_get_time() - t0) / 1000.0, path,
-                 ok ? "" : " (ОШИБКА ЗАПИСИ)");
+                 ok ? "" : " (WRITE ERROR)");
     } else {
         ESP_LOGE(TAG, "jpeg_encoder_process: %s", esp_err_to_name(ret));
     }

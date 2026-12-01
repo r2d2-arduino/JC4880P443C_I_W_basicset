@@ -24,9 +24,9 @@ esp_err_t SD_FS::unmount(void) {
     if (ret == ESP_OK) {
         _mounted = false;
         _card    = nullptr;
-        ESP_LOGI(TAG, "SD-карта размонтирована");
+        ESP_LOGI(TAG, "SD card unmounted");
     } else {
-        ESP_LOGE(TAG, "Ошибка размонтирования: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Unmount error: %s", esp_err_to_name(ret));
     }
     return ret;
 }
@@ -42,30 +42,30 @@ esp_vfs_fat_sdmmc_mount_config_t SD_FS::default_mount_config() {
 void SD_FS::list_files(const char *path) {
     DIR *dir = opendir(path);
     if (!dir) {
-        ESP_LOGE(TAG, "Не удалось открыть директорию %s", path);
+        ESP_LOGE(TAG, "Failed to open directory %s", path);
         return;
     }
     struct dirent *entry;
-    ESP_LOGI(TAG, "Список файлов в %s:", path);
+    ESP_LOGI(TAG, "File list in %s:", path);
     while ((entry = readdir(dir)) != NULL) {
         if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0) continue;
         char full_path[512];
         snprintf(full_path, sizeof(full_path), "%s/%s", path, entry->d_name);
         struct stat st;
         if (stat(full_path, &st) == 0) {
-            ESP_LOGI(TAG, "  %s (%ld байт)", entry->d_name, st.st_size);
+            ESP_LOGI(TAG, "  %s (%ld bytes)", entry->d_name, st.st_size);
         } else {
             ESP_LOGI(TAG, "  %s", entry->d_name);
         }
     }
     closedir(dir);
-    ESP_LOGI(TAG, "--- Конец списка ---");
+    ESP_LOGI(TAG, "--- End of list ---");
 }
 
 bool SD_FS::read_file(const char* path, std::string& out) {
     FILE* f = fopen(path, "rb");
     if (!f) {
-        ESP_LOGE(TAG, "Не удалось открыть файл: %s", path);
+        ESP_LOGE(TAG, "Failed to open file: %s", path);
         return false;
     }
     fseek(f, 0, SEEK_END);
@@ -75,26 +75,26 @@ bool SD_FS::read_file(const char* path, std::string& out) {
     size_t read = fread(&out[0], 1, size, f);
     fclose(f);
     if (read != (size_t)size) {
-        ESP_LOGE(TAG, "Прочитано %u из %ld байт", (unsigned)read, size);
+        ESP_LOGE(TAG, "Read %u of %ld bytes", (unsigned)read, size);
         return false;
     }
-    ESP_LOGI(TAG, "Прочитано %ld байт из %s", size, path);
+    ESP_LOGI(TAG, "Read %ld bytes from %s", size, path);
     return true;
 }
 
 bool SD_FS::write_file(const char* path, const std::string& data) {
     FILE* f = fopen(path, "wb");
     if (!f) {
-        ESP_LOGE(TAG, "Не удалось создать файл: %s", path);
+        ESP_LOGE(TAG, "Failed to create file: %s", path);
         return false;
     }
     size_t written = fwrite(data.data(), 1, data.size(), f);
     fclose(f);
     if (written != data.size()) {
-        ESP_LOGE(TAG, "Записано %u из %u байт", (unsigned)written, (unsigned)data.size());
+        ESP_LOGE(TAG, "Wrote %u of %u bytes", (unsigned)written, (unsigned)data.size());
         return false;
     }
-    ESP_LOGI(TAG, "Записано %u байт в %s", (unsigned)written, path);
+    ESP_LOGI(TAG, "Wrote %u bytes to %s", (unsigned)written, path);
     return true;
 }
 
@@ -145,7 +145,7 @@ std::vector<std::string> SD_FS::get_file_list(const char *path,
     std::vector<std::string> result;
     DIR *dir = opendir(path);
     if (!dir) {
-        ESP_LOGE(TAG, "Не удалось открыть директорию %s", path);
+        ESP_LOGE(TAG, "Failed to open directory %s", path);
         return result;
     }
     struct dirent *entry;
@@ -159,6 +159,6 @@ std::vector<std::string> SD_FS::get_file_list(const char *path,
     }
     closedir(dir);
     if (sort) std::sort(result.begin(), result.end());
-    ESP_LOGI(TAG, "Найдено %u файлов в %s", (unsigned)result.size(), path);
+    ESP_LOGI(TAG, "Found %u files in %s", (unsigned)result.size(), path);
     return result;
 }

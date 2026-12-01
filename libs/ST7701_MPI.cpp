@@ -60,7 +60,7 @@ void ST7701_MPI::init(){
     ESP_ERROR_CHECK(esp_ldo_acquire_channel(&ldo_cfg, &ldo_mipi));
 
     // Step 1: DSI bus, 2 data lanes
-    ESP_LOGI(TAG, "STEP 1: DSI bus 750 Mbps (как в демо!)");
+    ESP_LOGI(TAG, "STEP 1: DSI bus 750 Mbps (as in the demo!)");
     esp_lcd_dsi_bus_handle_t mipi_dsi_bus = NULL;
     esp_lcd_dsi_bus_config_t bus_config = {
         .bus_id             = 0,

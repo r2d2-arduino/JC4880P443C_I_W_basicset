@@ -20,7 +20,7 @@ void SD_MMC::set_power(bool on) {
 
 esp_err_t SD_MMC::mount(void) {
     if (_mounted) {
-        ESP_LOGW(TAG, "SD-карта уже смонтирована");
+        ESP_LOGW(TAG, "SD card already mounted");
         return ESP_OK;
     }
 
@@ -35,9 +35,9 @@ esp_err_t SD_MMC::mount(void) {
         esp_err_t lret = esp_ldo_acquire_channel(&ldo_cfg, &_ldo);
         if (lret != ESP_OK) {
             // The channel may have been acquired earlier by other code (rail already on)
-            ESP_LOGW(TAG, "LDO%d: acquire -> %s (продолжаем)", _cfg.ldo_chan, esp_err_to_name(lret));
+            ESP_LOGW(TAG, "LDO%d: acquire -> %s (continuing)", _cfg.ldo_chan, esp_err_to_name(lret));
         } else {
-            ESP_LOGI(TAG, "LDO%d включён: %d mV", _cfg.ldo_chan, _cfg.ldo_mv);
+            ESP_LOGI(TAG, "LDO%d enabled: %d mV", _cfg.ldo_chan, _cfg.ldo_mv);
         }
         vTaskDelay(pdMS_TO_TICKS(10));
     }
@@ -68,14 +68,14 @@ esp_err_t SD_MMC::mount(void) {
     if (_cfg.internal_pullups) slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
     // 4) Mount the FAT filesystem
-    ESP_LOGI(TAG, "Монтирование ФС (SDMMC/SDIO, %u bit)...", _cfg.width);
+    ESP_LOGI(TAG, "Mounting FS (SDMMC/SDIO, %u bit)...", _cfg.width);
     esp_err_t ret = esp_vfs_fat_sdmmc_mount(_mount_point, &host, &slot,
                                             &mount_config, &_card);
     if (ret != ESP_OK) {
         if (ret == ESP_FAIL) {
-            ESP_LOGE(TAG, "Не удалось смонтировать ФС. Карта не отформатирована в FAT?");
+            ESP_LOGE(TAG, "Failed to mount FS. Is the card formatted as FAT?");
         } else {
-            ESP_LOGE(TAG, "Ошибка инициализации карты (%s). Проверьте линии SDIO и подтяжки.",
+            ESP_LOGE(TAG, "Card init error (%s). Check SDIO lines and pull-ups.",
                      esp_err_to_name(ret));
         }
         set_power(false);

@@ -9,7 +9,7 @@ SD_SPI::~SD_SPI() {
 
 esp_err_t SD_SPI::mount(void) {
     if (_mounted) {
-        ESP_LOGW(TAG, "SD-карта уже смонтирована");
+        ESP_LOGW(TAG, "SD card already mounted");
         return ESP_OK;
     }
 
@@ -31,7 +31,7 @@ esp_err_t SD_SPI::mount(void) {
     };
     esp_err_t ret = spi_bus_initialize(_cfg.host_id, &bus_cfg, SDSPI_DEFAULT_DMA);
     if (ret != ESP_OK) {
-        ESP_LOGE(TAG, "Не удалось инициализировать шину SPI: %s", esp_err_to_name(ret));
+        ESP_LOGE(TAG, "Failed to initialize SPI bus: %s", esp_err_to_name(ret));
         return ret;
     }
     _bus_initialized = true;
@@ -42,13 +42,13 @@ esp_err_t SD_SPI::mount(void) {
     slot_config.host_id = _cfg.host_id;
 
     // Mount the FAT filesystem
-    ESP_LOGI(TAG, "Монтирование ФС (SPI-режим)...");
+    ESP_LOGI(TAG, "Mounting FS (SPI mode)...");
     ret = esp_vfs_fat_sdspi_mount(_mount_point, &_host, &slot_config, &mount_config, &_card);
     if (ret != ESP_OK) {
         if (ret == ESP_FAIL) {
-            ESP_LOGE(TAG, "Не удалось смонтировать ФС. Карта не отформатирована в FAT?");
+            ESP_LOGE(TAG, "Failed to mount FS. Is the card formatted as FAT?");
         } else {
-            ESP_LOGE(TAG, "Ошибка инициализации карты (%s). Проверьте линии и подтяжки.",
+            ESP_LOGE(TAG, "Card init error (%s). Check lines and pull-ups.",
                      esp_err_to_name(ret));
         }
         spi_bus_free(_cfg.host_id);

@@ -51,7 +51,6 @@ main/            app_main + demo modes (test_helper)
 components/      local ov02c10 sensor driver (esp_cam_sensor framework)
 fonts/           bitmap fonts for GFX_FB
 images/          built-in demo images
-5-Schematic/     board schematic
 ```
 
 ## Building

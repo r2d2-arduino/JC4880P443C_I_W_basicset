@@ -10,7 +10,7 @@
 #include "../images/mount480x800.h"
 #include "../libs/I2CBus.h"
 #include "test_helper.h"
-#include "esp_timer.h"   // если ещё не подключён (esp_timer_get_time)
+#include "esp_timer.h" 
 
 #include "../libs/BrokerClientP4.h"
 
@@ -24,7 +24,7 @@ void audio_task(void* pvParameters) {
     player.setVolume(30);
     for (auto& f : sd.get_file_list("/sdcard/music", ".mp3")) {
         std::string path = (f.front() == '/') ? f : std::string("/sdcard/music/") + f;
-        if (player.playMp3File(path.c_str()) != ESP_OK) break;   // блокирует до конца трека
+        if (player.playMp3File(path.c_str()) != ESP_OK) break; 
     }
     vTaskDelete(nullptr);
 }
@@ -60,12 +60,23 @@ void ret_test(BrokerClientP4& client){
     }
 }
 
+
+
 extern "C" void app_main(void) {
+    vTaskDelay(pdMS_TO_TICKS(2000));
+
     BrokerClientP4 client;
 
     I2CBus::Config i2c_cfg;                 // port0 / SDA7 / SCL8 / pullups
     if (main_i2c_bus.init(i2c_cfg) != ESP_OK) ESP_LOGE("MAIN", "I2C bus init failed");
     main_i2c_bus.scan(); 
+
+    SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
+    SD_MMC sd(p4_cfg);
+    
+    if (sd.mount() == ESP_OK) {
+        sd.list_files("/sdcard/jpeg");
+    }
 
     ST7701_MPI_FB<16> tft(Rotation::DEGREE_0);
     tft.backlight_set(20);
@@ -86,14 +97,7 @@ extern "C" void app_main(void) {
 
     printf("Draw screen time: %.1f ms (%llu us)\n", elapsed_ms, elapsed_us);
 
-    SD_MMC::Config p4_cfg;            // JC4880P443C (ESP32-P4)
-    SD_MMC sd(p4_cfg);
 
-    //SD_FS* fs = &sd_p4;               // работа через указатель на базовый класс
-    
-    if (sd.mount() == ESP_OK) {
-        sd.list_files("/sdcard/jpeg");
-    }
 
     //test::gallery(tft, sd);
     //test::video(tft, sd);
@@ -106,7 +110,9 @@ extern "C" void app_main(void) {
 
     //ret_test(client);
 
-    ESP_LOGI("MAIN", "=== END OF DRAWING ===");
+    test::battery();
+
+    ESP_LOGI("MAIN", "=== END ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));
 }
 

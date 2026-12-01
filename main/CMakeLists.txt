@@ -7,6 +7,7 @@ idf_component_register(
         "../libs/camera/PreviewScaler.cpp"
         "../libs/camera/PpaScaler.cpp"
         "../libs/camera/VideoCapture.cpp"
+        "../libs/BatteryGauge.cpp"
         "../libs/BrokerClientP4.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
@@ -25,4 +26,6 @@ idf_component_register(
         esp_driver_cam esp_psram
         #WiFi
         esp_wifi_remote esp_event nvs_flash esp_netif esp_hosted lwip json
+        #battery
+        esp_adc
 )

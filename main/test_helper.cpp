@@ -1,6 +1,5 @@
 #include "test_helper.h"
 
-// Подключаем заголовки, необходимые для реализации функций
 #include <cstdio>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -8,7 +7,6 @@
 #include "esp_timer.h"
 #include "../fonts/LibreBodoni_Bold_40pt.h"
 
-// Если esp_lcd_touch используется внутри test_touch, убедитесь, что он подключен:
 #include "../libs/JPEG_P4.h"
 
 #include <linux/videodev2.h>
@@ -17,13 +15,15 @@
 #include "../libs/camera/PreviewScaler.h"
 #include "../libs/camera/PpaScaler.h"
 
+#include "../libs/BatteryGauge.h"
+
 namespace {
-    #define PREVIEW_PPA 1       // 1 = аппаратный масштаб PPA SRM (zero-copy), 0 = софт-масштаб CPU
-    #define PREVIEW_BILINEAR 1  // только для PREVIEW_PPA=0: 0 = nearest (быстрее, WB отдельным проходом)
-    #define PREVIEW_WB_ISP 1    // 1 = WB в железе ISP (WBG, без CPU-прохода), 0 = WB LUT-проходом после PPA
-    // Гейны ISP WBG относительно green=1.0. Стартовая оценка из прежних Q8-гейнов
-    // LUT-пути (408/230/408): r/g = b/g = 408/230 ≈ 1.775. Тракт линейный (гамма
-    // ISP выключена по умолчанию), так что гейны близки к прежним; подстроить на железе.
+    #define PREVIEW_PPA 1       // 1 = PPA SRM hardware scaling (zero-copy), 0 = CPU software scaling
+    #define PREVIEW_BILINEAR 1  // only for PREVIEW_PPA=0: 0 = nearest (faster, WB in a separate pass)
+    #define PREVIEW_WB_ISP 1    // 1 = WB in ISP hardware (WBG, no CPU pass-through), 0 = WB via LUT pass-through after PPA
+    // ISP WBG gains, relative to green=1.0. Initial estimate derived from previous Q8 gains.
+    // LUT paths (408/230/408): r/g = b/g = 408/230 ≈ 1.775. The signal path is linear (ISP gamma is disabled by default), 
+    // so the gains are close to the previous ones; these should be fine-tuned at the hardware level.
     #define ISP_WB_RED_GAIN  1.775f
     #define ISP_WB_BLUE_GAIN 1.775f
 
@@ -33,11 +33,11 @@ namespace {
     PpaScaler ppa;
 
     void fps_tick() {
-        static uint32_t fcnt = 0;      // static = состояние живёт между вызовами
+        static uint32_t fcnt = 0;      // static = state persists between calls
         static int64_t  t0   = 0;
         if (t0 == 0) t0 = esp_timer_get_time();
-        if (++fcnt >= 60) {            // окно 60 кадров ≈ 2 с при 30 fps
-            int64_t dt = esp_timer_get_time() - t0;          // микросекунды
+        if (++fcnt >= 60) {            // 60-frame window ≈ 2 s at 30 fps
+            int64_t dt = esp_timer_get_time() - t0;          // ms
             ESP_LOGI("CAM", "fps=%.1f, avg frame=%.1f ms",
                      fcnt * 1e6 / (double)dt, dt / 1000.0 / fcnt);
             fcnt = 0;
@@ -127,7 +127,7 @@ namespace test {
                 continue;
             }
             uint64_t t0 = esp_timer_get_time();
-            jpeg.showJpegData(fileBuf, fileSize);   // без tft!
+            jpeg.showJpegData(fileBuf, fileSize);   
             ESP_LOGI("JPEG", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
@@ -160,7 +160,7 @@ namespace test {
 
     void camera(ST7701_MPI_FB<16>& tft, i2c_master_bus_handle_t i2c_handle, SD_MMC* sd) {
         uint16_t* fb = (uint16_t*)tft.get_framebuffer();
-        ESP_LOGI("CAM", "fb align: %u", (unsigned)((uintptr_t)fb % 64));   // ждём не 0
+        ESP_LOGI("CAM", "fb align: %u", (unsigned)((uintptr_t)fb % 64));   
 
         ESP_ERROR_CHECK(cam.init(i2c_handle));
         ESP_LOGI("CAM", "Camera: %dx%d", cam.width(), cam.height());
@@ -168,7 +168,6 @@ namespace test {
         const size_t fb_bytes = (size_t)LCD_H_RES * LCD_V_RES * sizeof(uint16_t);
 
     #if PREVIEW_WB_ISP
-        // WB делает железо ISP (модуль WBG, гейны в RAW-домене): CPU fb больше не трогает
         ESP_ERROR_CHECK(cam.set_isp_wb(ISP_WB_RED_GAIN, ISP_WB_BLUE_GAIN));
     #endif
 
@@ -189,8 +188,8 @@ namespace test {
         conv.configure_letterbox(cam.width(), cam.height(), LCD_H_RES, LCD_V_RES,
                              BAYER_BGGR, Awb{1.8f, 1.0f, 1.5f});
 
-        // raw8 нужен только для RAW10 в 16-битном контейнере (zero-copy: буфер под
-        // целый кадр RGB565 больше не выделяем — PPA/CPU работают прямо из буфера V4L2)
+        // `raw8` is only needed for `RAW10` within a 16-bit container (zero-copy: we no longer allocate a separate buffer 
+        // for an entire `RGB565` frame — the PPA/CPU operate directly from the `V4L2` buffer).
         uint8_t* raw8 = nullptr;
         if (cam.pixfmt() == V4L2_PIX_FMT_SBGGR10) {
             raw8 = (uint8_t*)heap_caps_malloc((size_t)cam.width() * cam.height(),
@@ -200,7 +199,7 @@ namespace test {
 
         static int64_t tg = 0, ts = 0, th = 0;
         static uint32_t nn = 0;
-        bool snapshot_done = false;   // один тестовый снимок за запуск
+        bool snapshot_done = false;   // one test shot per run
 
         while (true) {
             int64_t t0 = esp_timer_get_time();
@@ -209,10 +208,10 @@ namespace test {
                 int64_t t1 = esp_timer_get_time();
                 if (f.pixfmt == V4L2_PIX_FMT_RGB565) {
                 #if PREVIEW_PPA
-                    ppa.convert(f.data, fb, fb_bytes);   // PPA читает буфер V4L2 сам, msync не нужны
+                    ppa.convert(f.data, fb, fb_bytes);   // The PPA reads the V4L2 buffer itself; msync is not needed.
                 #else
-                    cam.sync_frame(f);                 // кадр читает CPU — инвалидировать кэш
-                    scaler.convert((const uint16_t*)f.data, fb);   // WB внутри (bilinear)
+                    cam.sync_frame(f);                 // CPU reads a frame — invalidate the cache
+                    scaler.convert((const uint16_t*)f.data, fb);   // WB inner (bilinear)
                     #if !PREVIEW_BILINEAR && !PREVIEW_WB_ISP
                     PreviewScaler::wb_fix(fb, (size_t)LCD_H_RES * LCD_V_RES, 408, 230, 408);
                     #endif
@@ -225,15 +224,15 @@ namespace test {
                     cam.sync_frame(f);
                     conv.convert_letterbox(f.data, fb);
                 }
-                // --- Тестовый снимок: на первом RGB565-кадре сохранить JPEG в /sdcard/photos ---
+                // --- Test shot: save the first RGB565 frame as a JPEG to /sdcard/photos ---
                 if (!snapshot_done && sd && sd->is_mounted() &&
                     f.pixfmt == V4L2_PIX_FMT_RGB565) {
                     snapshot_done = true;
-                    mkdir("/sdcard/photos", 0755);   // если уже есть — EEXIST, игнорируем
+                    mkdir("/sdcard/photos", 0755);   // if it already exists — EEXIST, ignore it
                     const int next = (int)sd->get_file_list("/sdcard/photos", ".jpg").size() + 1;
                     char path[64];
                     std::snprintf(path, sizeof(path), "/sdcard/photos/IMG_%04d.jpg", next);
-                    // энкодер читает буфер V4L2 напрямую через DMA (zero-copy, без msync)
+                    // The encoder reads the V4L2 buffer directly via DMA (zero-copy, without msync).
                     JPEG_P4::encodeRgb565ToJpegFile((const uint16_t*)f.data,
                                                     cam.width(), cam.height(), path);
                 }
@@ -253,5 +252,17 @@ namespace test {
         }
 
         if (raw8) heap_caps_free(raw8);
+    }
+
+    void battery(){
+        static BatteryGauge battery;
+        // REPLACE with a real channel: GPIO16->ADC_CHANNEL_0 ... GPIO23->ADC_CHANNEL_7
+        ESP_ERROR_CHECK(battery.init(ADC_UNIT_2, ADC_CHANNEL_4));
+
+        while (true) {
+            battery.update();
+            ESP_LOGI("app", "BAT: %.0f mV, %u %%", battery.voltageMv(), battery.percent());
+            vTaskDelay(pdMS_TO_TICKS(2000));
+        }
     }
 }

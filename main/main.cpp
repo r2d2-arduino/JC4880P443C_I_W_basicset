@@ -99,7 +99,7 @@ extern "C" void app_main(void) {
 
 
 
-    //test::gallery(tft, sd);
+    test::gallery(tft, sd);
     //test::video(tft, sd);
     //xTaskCreate(audio_task, "audio_task", 1024 * 32, NULL, 5, NULL);
     //test::camera(tft, main_i2c_bus.handle(), &sd);
@@ -110,7 +110,7 @@ extern "C" void app_main(void) {
 
     //ret_test(client);
 
-    test::battery();
+    //test::battery();
 
     ESP_LOGI("MAIN", "=== END ===");
     while (1) vTaskDelay(pdMS_TO_TICKS(1000));

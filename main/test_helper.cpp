@@ -128,7 +128,7 @@ namespace test {
             }
             uint64_t t0 = esp_timer_get_time();
             jpeg.showJpegData(fileBuf, fileSize);   
-            ESP_LOGI("JPEG", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+            ESP_LOGI("JPEG", "Time: %.1f ms", (esp_timer_get_time() - t0) / 1000.0f);
             vTaskDelay(pdMS_TO_TICKS(2000));
         }
 
@@ -151,7 +151,7 @@ namespace test {
         for (const auto& path : files) {
             uint64_t t0 = esp_timer_get_time();
             jpeg.playAviFile(path.c_str());
-            ESP_LOGI("MAIN", "Время: %.1f мс", (esp_timer_get_time() - t0) / 1000.0f);
+            ESP_LOGI("MAIN", "Time: %.1f ms", (esp_timer_get_time() - t0) / 1000.0f);
             //vTaskDelay(pdMS_TO_TICKS(2000));
             break;
         }

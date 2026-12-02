@@ -51,7 +51,7 @@ namespace test {
 
     void text(ST7701_MPI_FB<16>& tft) {
         const char* text = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.";
-        tft.draw_text(0, 0, text, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
+        tft.draw_text(text, 0, 0, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
     }
 
     void draw(ST7701_MPI_FB<16>& tft) {
@@ -96,7 +96,7 @@ namespace test {
                 ESP_LOGI( "TOUCH_DBG", "X=%u Y=%u ", points[0].x, points[0].y );
                 
                 tft.fill_screen(tft.get_color(Colors::BLACK));
-                tft.draw_text(10, 100, touch_str, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
+                tft.draw_text(touch_str, 10, 100, tft.get_color(Colors::YELLOW), LibreBodoni_Bold_40pt);
                 tft.show();
             }
             was_touched = is_touched;

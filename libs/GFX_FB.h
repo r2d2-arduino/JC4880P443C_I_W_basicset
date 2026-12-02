@@ -1,4 +1,4 @@
-// *** GFX_FB V 0.2.7 *** //
+// *** GFX_FB V 0.2.8 *** //
 #pragma once
 #include <stdlib.h>
 #include <cmath>
@@ -561,7 +561,7 @@ public:
     }
 
     /// Renders a string with the given bitmap font; wraps at the right screen edge.
-    void draw_text(int16_t x, int16_t y, const char* str, uint32_t color, const Font& font) {
+    void draw_text(const char* str, int16_t x, int16_t y, uint32_t color, const Font& font) {
         int16_t cursor_x = x, cursor_y = y;
         uint8_t f_char = font.firstChar;
         uint8_t l_char = font.lastChar;

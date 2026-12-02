@@ -20,13 +20,13 @@ static AudioPlayer player;
 static SD_MMC sd;
 static Tab5Kb keyboard;
 
-// Функция: keyboardTask() — спит на INT, вычитывает очередь целиком
+
 static void keyboardTask(void *)
 {
     Tab5Kb::Event ev{};
     for (;;) {
         keyboard.waitIrq(100);
-        // Нет ни флага ISR, ни активного INT → клавиатура не готова, шину не трогаем
+        // Neither the ISR flag nor the active INT signal is present → the keyboard is not ready; do not touch the bus.
         if (!keyboard.consumeIrqFlag() && !keyboard.intActive()) continue;
         while (keyboard.poll(ev) == ESP_OK) {
             ESP_LOGI("KB", "text='%s' mod=0x%02X", ev.text, ev.modifier);
@@ -102,7 +102,7 @@ extern "C" void app_main(void) {
 
     
     //test::text(tft);
-    //test::draw(tft);
+    test::draw(tft);
     //tft.draw_image(0, 0, 480, 800, mount480x800);
     
     uint64_t elapsed_us = esp_timer_get_time() - start_time;   
@@ -127,16 +127,16 @@ extern "C" void app_main(void) {
 
     //test::battery();
 
-    Tab5Kb::Config kcfg{
+    /*Tab5Kb::Config kcfg{
         .i2c_handle = main_i2c_bus.handle(),
         .intPin     = GPIO_NUM_34,
-        .freqHz     = 100000,          // ключевое изменение
+        .freqHz     = 100000,          
     };
     if (keyboard.init(kcfg) != ESP_OK) {
         ESP_LOGW("APP", "keyboard absent, panel continues without it");
     } else {
         xTaskCreate(keyboardTask, "tab5kb", 4096, nullptr, 5, nullptr);
-    }
+    }*/
 
 
     ESP_LOGI("MAIN", "=== END ===");

@@ -8,6 +8,7 @@ idf_component_register(
         "../libs/camera/PpaScaler.cpp"
         "../libs/camera/VideoCapture.cpp"
         "../libs/BatteryGauge.cpp"
+        "../libs/Tab5Kb.cpp"
         "../libs/BrokerClientP4.cpp"
     INCLUDE_DIRS "."
     REQUIRES 
